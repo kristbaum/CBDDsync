@@ -23,7 +23,7 @@ Summary of existing entities (in query.csv):
 ## Script
 
 - **entity_check.py**: Python script that uses the query.csv file to check if an entity exists both in deckenmalerei.eu db and Wikidata. It outputs tables of the entities missing in Wikidata. There should be three tables: people (sType: ACTOR_PERSON), buildings (sType: OBJECT_BUILDING), paintings (sType: OBJECT_PAINTING). The resulting table have the csv format and contain the "appelation" field as well as the ID field.
-- **statement_check.py**: Compares potential statements derived from deckenmalerei.eu data against what already exists in Wikidata, and outputs the missing ones in QuickStatements CSV format. It is a generic engine that runs one check per entity type (people, buildings, paintings, rooms, room sequences), driven by the `STATEMENT_CHECKS` config. Each type reads its `existing/existing_<type>.csv` and a cached Wikidata query `sources/query_<type>_statements.json`, and writes `missing/missing_<type>_statements.csv`. Types whose query file is absent are skipped with a note. Alongside each CSV it writes a QuickStatements V1 batch `missing/missing_<type>_statements.qs` (rendered by `src/quickstatements.py`). Statements generated per type: people → sex or gender (P21); buildings → inception (P571), street address (P6375, German monolingual text, with the postal code as P281 qualifier), coordinate location (P625); paintings → creator/inception/materials/dimensions/etc.; rooms & room sequences → inception (P571).
+- **statement_check.py**: Compares potential statements derived from deckenmalerei.eu data against what already exists in Wikidata, and outputs the missing ones in QuickStatements CSV format. It is a generic engine that runs one check per entity type (people, buildings, paintings, rooms, room sequences), driven by the `STATEMENT_CHECKS` config. Each type reads its `existing/existing_<type>.csv` and a cached Wikidata query `sources/query_<type>_statements.json`, and writes `missing/missing_<type>_statements.csv`. Types whose query file is absent are skipped with a note. Alongside each CSV it writes a QuickStatements V1 batch `missing/missing_<type>_statements.qs` (rendered by `src/quickstatements.py`). Statements generated per type: people → sex or gender (P21); buildings → inception (P571), street address (P6375, German monolingual text in the full form "Street N, PLZ Ort"), postal code (P281, its own statement; both only for items that have none yet), coordinate location (P625); paintings → creator/inception/materials/dimensions/etc.; rooms & room sequences → inception (P571).
 
 ## Helpers
 
@@ -39,6 +39,8 @@ directly rather than the label service.
 ```sparql
 PREFIX wd: <http://www.wikidata.org/entity/>
 PREFIX wdt: <http://www.wikidata.org/prop/direct/>
+PREFIX p: <http://www.wikidata.org/prop/>
+PREFIX ps: <http://www.wikidata.org/prop/statement/>
 PREFIX schema: <http://schema.org/>
 ```
 
@@ -104,13 +106,14 @@ SELECT DISTINCT ?item ?gender WHERE {
 
 ### Building Statement Query
 
-Result keys: `item`, `inception` (**P571**), `streetAddress` (**P6375**), `coordinate` (**P625**, returned as a `POINT(lng lat)` WKT literal — QLever uses uppercase `POINT`, unlike WDQS's `Point`; `normalize_coordinate` in `src/statement_check.py` accepts both). Save as `sources/query_building_statements.json`.
+Result keys: `item`, `inception` (**P571**), `streetAddress` (**P6375**, all ranks), `postalCode` (**P281**, all ranks), `coordinate` (**P625**, returned as a `POINT(lng lat)` WKT literal — QLever uses uppercase `POINT`, unlike WDQS's `Point`; `normalize_coordinate` in `src/statement_check.py` accepts both). Save as `sources/query_building_statements.json`.
 
 ```sparql
-SELECT DISTINCT ?item ?inception ?streetAddress ?coordinate WHERE {
+SELECT DISTINCT ?item ?inception ?streetAddress ?postalCode ?coordinate WHERE {
   ?item wdt:P10626 ?deckenmalerei_eu_ID.
   OPTIONAL { ?item wdt:P571 ?inception. }
-  OPTIONAL { ?item wdt:P6375 ?streetAddress. }
+  OPTIONAL { ?item p:P6375/ps:P6375 ?streetAddress. }
+  OPTIONAL { ?item p:P281/ps:P281 ?postalCode. }
   OPTIONAL { ?item wdt:P625 ?coordinate. }
 }
 ```

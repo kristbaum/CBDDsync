@@ -61,9 +61,10 @@ CBDDsync/
 │   ├── scripts/cbdd_hints.py   # Evidence hook: lobid, lifetime vs. works, address, monument parts
 │   ├── scripts/cbdd_preflight.py # Preflight hook: duplicate records in CbDD
 │   ├── scripts/cbdd_context.py # Per-entity evidence dossier from sources/*.json
+│   ├── scripts/cbdd_lab.py     # Corpus-wide passages from the Deckenmalerei-Lab wiki (CirrusSearch)
 │   ├── scripts/finish.py       # wikibase-ingest preflight + next, report.md, removals.qs
 │   ├── scripts/unmatched_report.py # all reports on still-missing entities → missing/unmatched_entities.md
-│   └── to_match/<type>_<date>/ # One run: ingest.json, state, batches/, notes.json, report.md
+│   └── to_match/<type>_<date>/ # One run: ingest.json, state, link_values.txt, texts/, batches/, notes.json, report.md
 └── errors/
     └── duplicates.md           # Known data quality issues (e.g. duplicate buildings)
 ```
@@ -215,6 +216,8 @@ for future batches that correct wrong statements on existing items.
 | width / length / height / diameter   | P2049 / P2043 / P2048 / P2386   | Dimensions (m)              |
 | Bildindex der Kunst und Architektur ID | P2092                          | Marburg art index object number (`obj…` digits) |
 | state of conservation                | P5816                            | Condition                   |
+| street address                       | P6375                            | Building address, `de:"Street N, PLZ Ort"` (only if the item has none) |
+| postal code                          | P281                             | Building postal code, own statement, not a qualifier |
 | applies to part                      | P518                             | Position (ceiling/wall)     |
 
 ---

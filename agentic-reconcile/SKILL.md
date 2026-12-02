@@ -33,6 +33,8 @@ needed, declared in [adapter.toml](adapter.toml):
 | 3 Validation | duplicate records in CbDD | `scripts/cbdd_preflight.py` (preflight hook) |
 | 4 Triage, review | when a match is safe; what is never a candidate | `policy/people.json`, `policy/buildings.json` |
 | 4 Triage, review | the evidence dossier for the entities left to you; the review rules below | `scripts/cbdd_context.py` |
+| 4 Triage, review | corpus-wide text passages from the Deckenmalerei-Lab wiki (CbDD and printed CBD) | `scripts/cbdd_lab.py` |
+| 3 Validation, 5 Upload | stale CbDD IDs on Wikidata: every ID still in the dump (`link_values`) | `scripts/cbdd_ingest.py` → `<run>/link_values.txt` |
 | 5 Upload, feedback | preflight + batches + CbDD evidence report, removals, CbDD corrections | `scripts/finish.py` |
 
 `agentic-reconcile/scripts/wikibase-ingest` runs the command line from the
@@ -175,6 +177,14 @@ Then decide every entity still `reconcile`. Build dossiers in blocks:
 uv run python $S/cbdd_context.py <UUID> [<UUID> …]
 ```
 
+then the passages from the whole Deckenmalerei-Lab corpus (the dossier only
+quotes texts CbDD links to the entity's own works, one snippet each):
+
+```bash
+uv run python $S/cbdd_lab.py <UUID> [<UUID> …]       # or --csv missing/missing_people.csv
+uv run python $S/cbdd_lab.py --query 'insource:"<UUID>"'   # the lab page of a record
+```
+
 and read each entity's candidates in the ingest file: shown ones with their ✓/✗
 evidence and score, **hidden ones with the reason** (`hidden`). A candidate
 hidden for "other GND" or a lifetime ✗ is often still the right one (see the
@@ -188,6 +198,36 @@ leaves a doubt ("Wikidata lookups"). Then:
 | **no match**, `--create` | `$WI decide $I _:cbdd:<UUID>=create --reason "searched …"` |
 | **medium** | leave it `reconcile`; put what would settle it into `notes.json` → `uncertain` |
 | automatic match or creation is wrong | `$WI decide $I _:cbdd:<UUID>=reconcile` (or `=Q…` for the right item) |
+
+When the dossier, the lab passages and the candidates leave an entity open,
+work through the deeper review of the wikibase-ingest skill
+(`reference/reconciliation.md`, "When the generators leave an entity
+open"). What it looks like with CbDD (2026-11 run, `people_2026-11-26`):
+
+- **Relatives in the text.** "Gräfin Henriette Amalie als Vormund für ihren
+  Sohn Heinrich II." → the son's item has P25 → match. Co-commissioners of
+  one building are often mother and son, husband and wife: Maria Ernestine
+  (Wolfegg 1691–1700) is P25 of the matched Ferdinand Ludwig.
+- **Spouse windows.** Sibylla Elisabeth, Kurfürstin, commissioner at
+  Hoflößnitz 1650–57 with Johann Georg I: his P26 qualifiers show
+  Magdalena Sibylle (1607–1656), not Sibylla Elisabeth (1604–1606) → a CbDD
+  correction, not a match.
+- **Office tenures.** "Bischof Johann von Gemmingen (1591–1598)" proves the
+  record duplicates "Johann Otto, Augsburg, Bischof".
+- **Stale IDs.** The candidate "already carries another CbDD ID" — check
+  `link_values.txt`: Lamberg's and Ferdinand Ludwig's items carried IDs no
+  longer in the dump. `verify` and `preflight` handle this with the
+  adapter's `link_values`; `finish.py` puts the removal into `removals.qs`.
+  The whole list of stale IDs: `to_match/stale_ids_2026-11-26/report.md`.
+- **Printed CBD for Munich craftsmen.** Court painters of the Residenz
+  (Vogl, Reitter, Gayler) have master years and death dates in CBD Bd. 3/II;
+  new items get them as quoted claims citing the volume (P248 Q118117237 +
+  P304 pages), checked by `verify` against the lab text saved in the run's
+  `texts/`.
+- **Families** ("Nagel zu Itlingen, Freiherr von (Familie)"): a family item
+  at most (P10626 has no subject type constraint), never a human item —
+  `cbdd_ingest.py --create` writes P31 human for every person record, so
+  decide families `=reconcile` before `finish.py`.
 
 Write the reason as evidence, not opinion: "GND 118… on item; painter; works
 1776–1790 fit 1757–1805; text: 'einer Gammertinger Malerfamilie'". It goes
@@ -390,6 +430,7 @@ SELECT ?work ?workLabel ?inception ?locationLabel WHERE {
 | Bildindex object number (CbDD `normdata.bildindex`, digits only) | `P2092` |
 | Bavarian monument authority ID | `P4244` |
 | stated in: CbDD (reference) | `Q107174967` |
+| stated in: printed CBD Bd. 2 / Bd. 3, Teil 2 (lab `{{Artikel|Band=2}}` / `Band=32`; more volumes: search "Corpus der barocken Deckenmalerei in Deutschland Teil: Bd.") | `Q118117169` / `Q118117237` |
 | human | `Q5` |
 | male / female | `Q6581097` / `Q6581072` |
 | building types (geo filter, class check): built structure / cultural heritage ensemble / museum | `Q811979` / `Q1516079` / `Q33506` |

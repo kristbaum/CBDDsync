@@ -18,6 +18,8 @@ room sequences).
 import csv
 import json
 import math
+import re
+from collections.abc import Iterable
 from pathlib import Path
 
 from src.config import (
@@ -27,6 +29,7 @@ from src.config import (
     STATEMENT_CHECKS,
 )
 from src.quickstatements import qs_line, qs_string, write_qs_file
+from src.utils import with_derived_columns
 
 # Property groupings that drive value formatting / comparison. These are keyed by
 # Wikidata property ID so they apply uniformly across all entity types.
@@ -240,6 +243,7 @@ def build_potential_statements(csv_path: str, check: dict) -> dict[str, dict[str
             qid = row.get("wikidata_qid", "").strip()
             if not qid:
                 continue
+            row = with_derived_columns(row)
 
             potential.setdefault(qid, {})
 
@@ -324,10 +328,21 @@ def load_cbdd_ids(csv_path: str) -> dict[str, str]:
     return ids
 
 
+def contradicts_address(postal_code: str, addresses: set[str]) -> bool:
+    """True if the addresses contain postal codes, none of them ``postal_code``."""
+    shape = rf"\b\d{{{len(postal_code)}}}\b" if postal_code.isdigit() else None
+    if shape is None:
+        return False
+    codes = {code for adr in addresses for code in re.findall(shape, adr)}
+    return bool(codes) and postal_code not in codes
+
+
 def compute_missing(
     potential: dict[str, dict[str, set]],
     existing: dict[str, dict[str, set]],
     overwrite_descriptions: bool = False,
+    only_if_absent: Iterable[str] = (),
+    postal_code_in: dict[str, str] | None = None,
 ) -> dict[str, dict[str, list]]:
     """
     Compare potential statements against existing ones.
@@ -337,7 +352,18 @@ def compute_missing(
     description would replace the existing one. Unless
     ``overwrite_descriptions`` is set, descriptions are only proposed for
     items that have none in that language.
+
+    Properties in ``only_if_absent`` (e.g. the street address) are proposed
+    only for items without any statement of that property, and only when the
+    CbDD yields a single value — a second, differently written value would be
+    a duplicate, not an addition.
+
+    ``postal_code_in`` maps a postal code property to an address property; a
+    postal code is skipped when the item's addresses name other postal codes
+    but not this one.
     """
+    only_if_absent = set(only_if_absent)
+    postal_code_in = postal_code_in or {}
     missing: dict[str, dict[str, list]] = {}
 
     for qid, props in potential.items():
@@ -349,6 +375,8 @@ def compute_missing(
                 and not overwrite_descriptions
             ):
                 continue
+            if pid in only_if_absent and (existing_values or len(values) != 1):
+                continue
             # Normalize existing values for comparison
             existing_normalized = {
                 normalize_for_comparison(pid, v) for v in existing_values
@@ -359,6 +387,10 @@ def compute_missing(
                 if val_normalized in existing_normalized:
                     continue
                 if pid in COORDINATE_PIDS and coordinate_is_close(val, existing_values):
+                    continue
+                if pid in postal_code_in and contradicts_address(
+                    val, existing.get(qid, {}).get(postal_code_in[pid], set())
+                ):
                     continue
                 missing.setdefault(qid, {}).setdefault(pid, []).append(val)
 
@@ -502,7 +534,13 @@ def run_statement_check(
     existing = unify_wikidata_results(wd_raw, check["wd_query_key_to_pid"])
 
     potential = build_potential_statements(existing_csv, check)
-    missing = compute_missing(potential, existing, overwrite_descriptions)
+    missing = compute_missing(
+        potential,
+        existing,
+        overwrite_descriptions,
+        check.get("only_if_absent", ()),
+        check.get("postal_code_in"),
+    )
 
     Path(output_csv).parent.mkdir(parents=True, exist_ok=True)
     qualifiers = load_qualifiers(existing_csv, check)

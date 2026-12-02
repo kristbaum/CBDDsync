@@ -28,6 +28,7 @@ evidence = ["uv run python agentic-reconcile/scripts/cbdd_hints.py {ingest} --wr
 preflight = ["uv run python agentic-reconcile/scripts/cbdd_preflight.py {ingest}"]
 link_property = "P10626"
 link_format = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+link_values = "{dir}/link_values.txt"  # written by cbdd_ingest.py: every ID still in the dump
 
 [pipelines.buildings]
 description = "CbDD buildings (OBJECT_BUILDING) from missing/missing_buildings.csv"
@@ -39,3 +40,4 @@ evidence = ["uv run python agentic-reconcile/scripts/cbdd_hints.py {ingest} --wr
 preflight = ["uv run python agentic-reconcile/scripts/cbdd_preflight.py {ingest}"]
 link_property = "P10626"
 link_format = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+link_values = "{dir}/link_values.txt"  # written by cbdd_ingest.py: every ID still in the dump

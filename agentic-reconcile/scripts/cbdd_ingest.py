@@ -34,8 +34,8 @@ and gets the claims that go out once it is matched:
 With --create, an entity no item fits becomes a new item (CREATE block in the
 curator batch, once `triage`, a game or `decide` says so). Its statements come
 from the same mapping the sync tool uses for linked items
-(src/config.py STATEMENT_CHECKS: gender; inception, street address with
-the postal code as qualifier, coordinates), plus a class (P31: human; a building class from the CbDD
+(src/config.py STATEMENT_CHECKS: gender; inception, street address
+"Street N, PLZ Ort", postal code, coordinates), plus a class (P31: human; a building class from the CbDD
 functions) and, for artists, an occupation (P106). All are marked
 only_if_created and carry the CbDD reference.
 
@@ -72,7 +72,7 @@ from cbdd_context import (
 )
 
 from src.config import CBDD_ID_PID, CBDD_SOURCE_QID, STATEMENT_CHECKS
-from src.utils import process_verbal_dating
+from src.utils import process_verbal_dating, with_derived_columns
 
 HUMAN = "Q5"
 # P31 classes of the CbDD buildings already linked on Wikidata: built
@@ -464,7 +464,9 @@ def creation_claims(eid: str, e: dict, kind: str, incoming) -> list[dict]:
                 values.append((pid, time))
     else:
         values.append(("P31", building_class(e)[0]))
-    row = {**e, "processedDating": process_verbal_dating(e.get("verbaleDating"))}
+    row = with_derived_columns(
+        {**e, "processedDating": process_verbal_dating(e.get("verbaleDating"))}
+    )
     for col, pid in check["column_to_pid"].items():
         raw = str(row.get(col) or "").strip()
         if pid in value_maps:
@@ -687,6 +689,20 @@ def main() -> None:
         sys.exit(f"{path} exists; pick another --out")
     path.write_text(
         json.dumps(ingest, ensure_ascii=False, indent=1) + "\n", encoding="utf-8"
+    )
+    # Every ID the dump still has (adapter.toml link_values): a P10626 on an
+    # item that is not among them is stale, not a second CbDD record. IDs only
+    # in relations.json count as live: the entity export misses some records
+    # (photographers) that CbDD still has.
+    live = set(entities) | {
+        i
+        for rs in incoming.values()
+        for r in rs
+        for i in (r.get("ID"), r.get("relTar"))
+        if i
+    }
+    (folder / "link_values.txt").write_text(
+        "\n".join(sorted(live)) + "\n", encoding="utf-8"
     )
     print(path)
     print(

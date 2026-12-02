@@ -38,6 +38,8 @@ USER_AGENT = "CBDDsync/0.1 (https://github.com/kristbaum/CBDDsync)"
 PREFIXES = """
 PREFIX wd: <http://www.wikidata.org/entity/>
 PREFIX wdt: <http://www.wikidata.org/prop/direct/>
+PREFIX p: <http://www.wikidata.org/prop/>
+PREFIX ps: <http://www.wikidata.org/prop/statement/>
 PREFIX schema: <http://schema.org/>
 """
 
@@ -61,13 +63,17 @@ SELECT DISTINCT ?item ?gender WHERE {
 """
 )
 
+# Street address and postal code are read at every rank (p:/ps:, not wdt:):
+# they are only proposed for items that have none, and a deprecated address
+# must not be re-added as a new one.
 BUILDING_STATEMENTS_QUERY = (
     PREFIXES
     + """
-SELECT DISTINCT ?item ?inception ?streetAddress ?coordinate WHERE {
+SELECT DISTINCT ?item ?inception ?streetAddress ?postalCode ?coordinate WHERE {
   ?item wdt:P10626 ?deckenmalerei_eu_ID.
   OPTIONAL { ?item wdt:P571 ?inception. }
-  OPTIONAL { ?item wdt:P6375 ?streetAddress. }
+  OPTIONAL { ?item p:P6375/ps:P6375 ?streetAddress. }
+  OPTIONAL { ?item p:P281/ps:P281 ?postalCode. }
   OPTIONAL { ?item wdt:P625 ?coordinate. }
 }
 """

@@ -9,6 +9,7 @@ sys.path.insert(
 
 import cbdd_hints
 import cbdd_ingest
+import cbdd_lab
 
 UUID_P = "11111111-1111-4111-8111-111111111111"
 UUID_W = "22222222-2222-4222-8222-222222222222"
@@ -255,16 +256,14 @@ def test_create_mode_buildings_uses_sync_mapping():
         "time": "+1773-00-00T00:00:00Z",
         "precision": 9,
     }
-    # The postal code is a qualifier of the street address, not a statement.
-    assert "P281" not in new
+    # Full address in the P6375 string, postal code as its own statement.
     assert new["P6375"] == {
         "type": "monolingualtext",
-        "text": "Schlossplatz 1",
+        "text": "Schlossplatz 1, 88422 Bad Buchau",
         "lang": "de",
     }
-    assert claims["P6375"]["qualifiers"] == [
-        {"property": "P281", "value": {"type": "string", "value": "88422"}}
-    ]
+    assert new["P281"] == {"type": "string", "value": "88422"}
+    assert "qualifiers" not in claims["P6375"]
     assert new["P625"] == {"type": "coordinate", "lat": 48.06, "lon": 9.61}
 
 
@@ -339,3 +338,34 @@ def test_work_year_ignores_building_history():
     painting = {"sType": "OBJECT_PAINTING", "verbaleDating": "1618"}
     assert wy(painting, long) == (1618, True)
     assert not cbdd_ingest.single_phase("1184, 1750-1752")
+
+
+# --- cbdd_lab ----------------------------------------------------------------
+
+
+def test_lab_name_parts_person_and_noble():
+    assert cbdd_lab.name_parts("Rumohr, Asmus (von)") == (["Rumohr"], ["Asmus"])
+    # nobles: 'Given, House, Title' -> the house is the searched name
+    surnames, given = cbdd_lab.name_parts("Henriette Amalie, Reuß zu Obergreiz, Gräfin")
+    assert surnames == ["Reuß", "Obergreiz"] and given == ["Henriette", "Amalie"]
+    assert cbdd_lab.name_parts("Nagel zu Itlingen, Freiherr von (Familie)")[0] == [
+        "Nagel",
+        "Itlingen",
+    ]
+
+
+def test_lab_passages_need_a_given_name():
+    text = (
+        "Von 1437 bis 1945 im Besitz der Familie von der Asseburg. "
+        + "x" * 800
+        + " Das Herrenhaus wurde 1590 für Asmus Rumohr vollendet."
+    )
+    assert cbdd_lab.passages(text, ["Asseburg"], ["Heinrich"]) == []
+    assert len(cbdd_lab.passages(text, ["Asseburg"], [])) == 1
+    hit = cbdd_lab.passages(text, ["Rumohr"], ["Asmus"])
+    assert len(hit) == 1 and "1590 für Asmus Rumohr" in hit[0]
+
+
+def test_lab_skips_register_pages():
+    assert cbdd_lab.SKIP_TITLE.match("Personenregister (Band 4)")
+    assert not cbdd_lab.SKIP_TITLE.match("Pansfelde, Burg Falkenstein")

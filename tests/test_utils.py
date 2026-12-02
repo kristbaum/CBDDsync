@@ -5,10 +5,12 @@ import pytest
 from src.utils import (
     extract_bildindex,
     extract_gnd,
+    full_address,
     join_list_field,
     map_and_join,
     map_position_to_wd,
     process_verbal_dating,
+    with_derived_columns,
 )
 
 
@@ -129,3 +131,25 @@ class TestProcessVerbalDating:
     )
     def test_unparseable_forms_are_empty_string(self, value):
         assert process_verbal_dating(value) == ""
+
+
+class TestFullAddress:
+    def test_street_postal_code_and_town(self):
+        assert (
+            full_address("Platz der Republik 1", "11011", "Berlin")
+            == "Platz der Republik 1, 11011 Berlin"
+        )
+
+    def test_missing_postal_code(self):
+        assert full_address("Am Markt 3", "", "Lüneburg") == "Am Markt 3, Lüneburg"
+
+    def test_street_only(self):
+        assert full_address(" Am Markt 3 ", None, None) == "Am Markt 3"
+
+    def test_no_street_is_no_address(self):
+        assert full_address("", "80333", "München") == ""
+
+    def test_derived_column_is_added(self):
+        row = {"addressStreet": "Taschenberg 2", "addressZip": "01067"}
+        assert with_derived_columns(row)["fullAddress"] == "Taschenberg 2, 01067"
+        assert with_derived_columns(row)["addressZip"] == "01067"

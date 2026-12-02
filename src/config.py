@@ -218,11 +218,18 @@ COORDINATE_TOLERANCE_M = 100
 #   wd_query_json        cached SPARQL result of statements already in Wikidata
 #   output_csv           QuickStatements CSV of statements missing from Wikidata
 #                        (a V1 .qs batch is written alongside, same name)
-#   column_to_pid        {existing_csv column: Wikidata property ID}
+#   column_to_pid        {existing_csv column: Wikidata property ID}; derived
+#                        columns (src.utils.with_derived_columns) work too
 #   wd_query_key_to_pid  {SPARQL result key:   Wikidata property ID}
 #   value_maps           optional {pid: {raw_value: wikidata_value}}
 #   coordinate           optional P625 helper combining two lat/lng columns:
 #                        {"pid": ..., "lat": <column>, "lng": <column>}
+#   only_if_absent       optional [pid, ...] — propose a value only when the
+#                        item has no statement of that property at all, and
+#                        only when the CbDD gives exactly one value
+#   postal_code_in       optional {postal code pid: address pid} — skip a
+#                        postal code when the item's existing addresses name
+#                        other postal codes but not this one
 #   qualifiers           optional {pid: {qualifier pid: <column>}} — qualifiers
 #                        taken from the same row and attached to every
 #                        statement of that pid (rows with an empty column get
@@ -244,15 +251,21 @@ STATEMENT_CHECKS = {
         "output_csv": "missing/missing_building_statements.csv",
         "column_to_pid": {
             "processedDating": "P571",  # inception
-            "addressStreet": "P6375",  # street address
+            # "Street N, PLZ Ort", derived by src.utils.with_derived_columns
+            "fullAddress": "P6375",  # street address
+            "addressZip": "P281",  # postal code, its own statement
         },
-        # Postal code goes on the street address as a qualifier, not as a
-        # separate P281 statement.
-        "qualifiers": {"P6375": {"P281": "addressZip"}},
+        # An item has one address: propose these only when it has none at all
+        # (any rank), so a differently written address is never duplicated.
+        "only_if_absent": ["P6375", "P281"],
+        # Skip a postal code that contradicts one written in the item's address
+        # (usually a sign the deckenmalerei.eu ID sits on the wrong item).
+        "postal_code_in": {"P281": "P6375"},
         "coordinate": {"pid": "P625", "lat": "locationLat", "lng": "locationLng"},
         "wd_query_key_to_pid": {
             "inception": "P571",
             "streetAddress": "P6375",
+            "postalCode": "P281",
             "coordinate": "P625",
         },
     },

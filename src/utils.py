@@ -153,3 +153,30 @@ def process_verbal_dating(val: Any) -> str:
     if m:
         return m.group(1)
     return ""
+
+
+def full_address(street: Any, zip_code: Any, locality: Any) -> str:
+    """
+    Street address (P6375) in the form Wikidata expects: "Street N, PLZ Ort".
+
+    P6375 holds the complete address including postal code and town, but not
+    the country (cf. its example "Platz der Republik 1, 11011 Berlin"). Returns
+    "" without a street: a town alone is not a street address.
+    """
+    street = str(street or "").strip()
+    if not street:
+        return ""
+    town = " ".join(
+        x for x in (str(zip_code or "").strip(), str(locality or "").strip()) if x
+    )
+    return f"{street}, {town}" if town else street
+
+
+def with_derived_columns(row: dict) -> dict:
+    """A CbDD row (CSV row or entity) plus the columns computed from it."""
+    return {
+        **row,
+        "fullAddress": full_address(
+            row.get("addressStreet"), row.get("addressZip"), row.get("addressLocality")
+        ),
+    }

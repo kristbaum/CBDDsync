@@ -437,25 +437,25 @@ class TestWriteQuickstatementsV1:
 
 
 QUALIFIER_CHECK = {
-    "column_to_pid": {"addressStreet": "P6375"},
-    "qualifiers": {"P6375": {"P281": "addressZip"}},
+    "column_to_pid": {"material": "P186"},
+    "qualifiers": {"P186": {"P518": "part"}},
 }
 
 
 class TestQualifiers:
-    def test_postal_code_is_attached_to_the_street_address(self, tmp_path):
+    def test_qualifier_column_is_attached_to_the_statement(self, tmp_path):
         path = write_csv(
             tmp_path / "e.csv",
-            ["wikidata_qid", "addressStreet", "addressZip"],
+            ["wikidata_qid", "material", "part"],
             [
-                ["Q1", "Schloßplatz 2", "88422"],
-                ["Q2", "Hauptstraße 1", ""],
-                ["Q3", "", "80333"],
+                ["Q1", "Q296955", "Q1384600"],
+                ["Q2", "Q127458", ""],
+                ["Q3", "", "Q1384600"],
             ],
         )
 
         assert load_qualifiers(path, QUALIFIER_CHECK) == {
-            "Q1": {"P6375": {"Schloßplatz 2": [("P281", "88422")]}}
+            "Q1": {"P186": {"Q296955": [("P518", "Q1384600")]}}
         }
 
     def test_no_qualifier_config_yields_nothing(self, tmp_path):
@@ -463,25 +463,127 @@ class TestQualifiers:
         assert load_qualifiers(path, {"column_to_pid": {}}) == {}
 
     def test_writers_emit_the_qualifier(self, tmp_path):
-        missing = {"Q1": {"P6375": ["Schloßplatz 2"]}, "Q2": {"P6375": ["Weg 1"]}}
-        quals = {"Q1": {"P6375": {"Schloßplatz 2": [("P281", "88422")]}}}
+        missing = {"Q1": {"P186": ["Q296955"]}, "Q2": {"P186": ["Q127458"]}}
+        quals = {"Q1": {"P186": {"Q296955": [("P518", "Q1384600")]}}}
 
         write_quickstatements_v1(missing, str(tmp_path / "o.qs"), {"Q1": "id-1"}, quals)
         write_quickstatements_csv(missing, str(tmp_path / "o.csv"), quals)
 
         assert (tmp_path / "o.qs").read_text(encoding="utf-8").splitlines() == [
-            (
-                'Q1\tP6375\tde:"Schloßplatz 2"\tP281\t"88422"'
-                '\tS248\tQ107174967\tS10626\t"id-1"'
-            ),
-            'Q2\tP6375\tde:"Weg 1"',
+            ('Q1\tP186\tQ296955\tP518\tQ1384600\tS248\tQ107174967\tS10626\t"id-1"'),
+            "Q2\tP186\tQ127458",
         ]
         rows = list(csv.reader((tmp_path / "o.csv").open(encoding="utf-8")))
         assert rows == [
-            ["qid", "P6375", "qal281"],
-            ["Q1", 'de:"Schloßplatz 2"', '"88422"'],
-            ["Q2", 'de:"Weg 1"', ""],
+            ["qid", "P186", "qal518"],
+            ["Q1", "Q296955", "Q1384600"],
+            ["Q2", "Q127458", ""],
         ]
+
+
+class TestOnlyIfAbsent:
+    def test_any_existing_value_blocks_a_differently_written_one(self):
+        potential = {"Q1": {"P6375": {"Am Wall 14, 91583 Schillingsfürst"}}}
+        existing = {"Q1": {"P6375": {"Am Wall 14"}}}
+        assert compute_missing(potential, existing, only_if_absent=["P6375"]) == {}
+
+    def test_value_is_proposed_when_the_item_has_none(self):
+        potential = {"Q1": {"P6375": {"Am Wall 14, 91583 Schillingsfürst"}}}
+        assert compute_missing(potential, {}, only_if_absent=["P6375"]) == {
+            "Q1": {"P6375": ["Am Wall 14, 91583 Schillingsfürst"]}
+        }
+
+    def test_conflicting_cbdd_values_are_not_proposed(self):
+        # Two CbDD records for one item with different addresses: ambiguous.
+        potential = {"Q1": {"P281": {"80331", "80333"}}}
+        assert compute_missing(potential, {}, only_if_absent=["P281"]) == {}
+
+    def test_other_properties_still_compare_by_value(self):
+        potential = {"Q1": {"P571": {"1720"}}}
+        existing = {"Q1": {"P571": {"1650"}}}
+        assert compute_missing(potential, existing, only_if_absent=["P6375"]) == {
+            "Q1": {"P571": ["1720"]}
+        }
+
+
+class TestPostalCodeIn:
+    def test_postal_code_contradicting_the_address_is_skipped(self):
+        potential = {"Q1": {"P281": {"52076"}}}
+        existing = {"Q1": {"P6375": {"Klosterberg 8, 95502 Himmelkron"}}}
+        assert (
+            compute_missing(potential, existing, postal_code_in={"P281": "P6375"}) == {}
+        )
+
+    def test_postal_code_matching_or_absent_from_the_address_is_kept(self):
+        potential = {"Q1": {"P281": {"95502"}}, "Q2": {"P281": {"80333"}}}
+        existing = {
+            "Q1": {"P6375": {"Klosterberg 8, 95502 Himmelkron"}},
+            "Q2": {"P6375": {"Karmeliterstraße 1"}},
+        }
+        assert compute_missing(
+            potential, existing, postal_code_in={"P281": "P6375"}
+        ) == {"Q1": {"P281": ["95502"]}, "Q2": {"P281": ["80333"]}}
+
+
+class TestBuildingAddresses:
+    """The buildings check as configured in src.config.STATEMENT_CHECKS."""
+
+    @pytest.fixture
+    def run(self, tmp_path, monkeypatch):
+        from src.config import STATEMENT_CHECKS
+
+        monkeypatch.chdir(tmp_path)
+        write_csv(
+            tmp_path / "existing.csv",
+            [
+                "wikidata_qid",
+                "addressStreet",
+                "addressZip",
+                "addressLocality",
+                "ID",
+            ],
+            [
+                ["Q1", "Am Wall 14", "91583", "Schillingsfürst", "id-1"],
+                ["Q2", "Schloßplatz 2", "88422", "Bad Buchau", "id-2"],
+                ["Q3", "", "80333", "München", "id-3"],
+            ],
+        )
+        (tmp_path / "wd.json").write_text(
+            json.dumps(
+                [
+                    {
+                        "item": "http://www.wikidata.org/entity/Q2",
+                        "streetAddress": "Schloßplatz 2, 88422 Bad Buchau",
+                        "postalCode": "88422",
+                    },
+                    {"item": "http://www.wikidata.org/entity/Q3"},
+                ]
+            ),
+            encoding="utf-8",
+        )
+        check = {
+            **STATEMENT_CHECKS["buildings"],
+            "existing_csv": "existing.csv",
+            "wd_query_json": "wd.json",
+            "output_csv": "missing/out.csv",
+        }
+        run_statement_check("buildings", check)
+        return (tmp_path / "missing" / "out.qs").read_text().splitlines()
+
+    def test_address_is_the_full_wikidata_form_and_postal_code_a_statement(self, run):
+        ref = '\tS248\tQ107174967\tS10626\t"id-1"'
+        assert run[:2] == [
+            'Q1\tP281\t"91583"' + ref,
+            'Q1\tP6375\tde:"Am Wall 14, 91583 Schillingsfürst"' + ref,
+        ]
+
+    def test_items_with_an_address_get_nothing_and_no_qualifiers(self, run):
+        assert not any(line.startswith("Q2\t") for line in run)
+        # Every command is entity, property, value, then straight to the reference.
+        assert all(line.split("\t")[3] == "S248" for line in run)
+
+    def test_postal_code_without_street_is_still_proposed(self, run):
+        assert run[2:] == ['Q3\tP281\t"80333"\tS248\tQ107174967\tS10626\t"id-3"']
 
 
 class TestRunStatementCheck:

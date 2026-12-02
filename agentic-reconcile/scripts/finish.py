@@ -19,7 +19,9 @@ adapter, write the batches, and write the CbDD evidence report.
         "cbdd_corrections": ["…"], "notes": ["…"]}
 
    Removals are statements to delete on Wikidata (an ingest file only adds);
-   they go to `<run>/removals.qs` when they still apply.
+   they go to `<run>/removals.qs` when they still apply. Stale CbDD IDs on
+   matched items (preflight warnings, adapter `link_values`) join them
+   automatically.
 3. `wikibase-ingest next`: batches/direct_NNN.qs (the P10626 links),
    batches/curator_NNN.qs (GND/Bildindex, and CREATE blocks of new items
    with --create) plus review sheets.
@@ -42,6 +44,8 @@ ADAPTER = HERE.parent
 WIKIBASE_INGEST = HERE / "wikibase-ingest"
 UA = "CBDDsync-agentic-reconcile/0.4 (https://github.com/kristbaum/CBDDsync)"
 REMOVAL = re.compile(r"^-Q\d+\tP\d+\t\S.*$")
+# A preflight warning about a P10626 no longer in the dump, with its removal.
+STALE = re.compile(r"has a stale (P\d+) .*?remove it \((-Q\d+\tP\d+\t\"[^\"]*\")\)")
 MARK = {"+": "✓", "-": "✗", "0": "~"}
 PIPELINE = {"person": "people", "building": "buildings"}
 
@@ -323,6 +327,13 @@ def main() -> None:
             + pre.stderr.strip()
         )
     removals = removals_that_apply(run)
+    known = {r["line"] for r in removals}
+    for m in STALE.finditer(pre.stdout):
+        if m.group(2) not in known:
+            known.add(m.group(2))
+            removals.append(
+                {"line": m.group(2), "why": "stale CbDD ID: no longer in the dump"}
+            )
     if not args.no_next:
         nxt = wikibase_ingest("next", str(args.ingest))
         if nxt.returncode not in (0, 1):
