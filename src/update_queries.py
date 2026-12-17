@@ -39,6 +39,8 @@ PREFIX wd: <http://www.wikidata.org/entity/>
 PREFIX wdt: <http://www.wikidata.org/prop/direct/>
 PREFIX p: <http://www.wikidata.org/prop/>
 PREFIX ps: <http://www.wikidata.org/prop/statement/>
+PREFIX pq: <http://www.wikidata.org/prop/qualifier/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 PREFIX schema: <http://schema.org/>
 """
 
@@ -54,10 +56,12 @@ SELECT ?item ?deckenmalerei_eu_ID WHERE {
 PEOPLE_STATEMENTS_QUERY = (
     PREFIXES
     + """
-SELECT DISTINCT ?item ?gender WHERE {
+SELECT DISTINCT ?item ?gender ?itemLabel_de ?itemLabel_mul WHERE {
   ?item wdt:P10626 ?deckenmalerei_eu_ID;
     wdt:P31 wd:Q5.
   OPTIONAL { ?item wdt:P21 ?gender. }
+  OPTIONAL { ?item rdfs:label ?itemLabel_de. FILTER(LANG(?itemLabel_de) = "de") }
+  OPTIONAL { ?item rdfs:label ?itemLabel_mul. FILTER(LANG(?itemLabel_mul) = "mul") }
 }
 """
 )
@@ -84,7 +88,8 @@ PAINTING_STATEMENTS_QUERY = (
     + """
 SELECT DISTINCT ?item ?itemDescription_en ?itemDescription_de ?inception
                 ?iconclass ?method ?material ?painter ?commissioner
-                ?width ?length ?height ?diameter ?location ?condition ?bildindex WHERE {
+                ?width ?length ?height ?diameter ?location ?condition ?bildindex
+                ?itemLabel_de ?itemLabel_mul ?supportMaterial WHERE {
   ?item wdt:P10626 ?deckenmalerei_eu_ID.
   OPTIONAL { ?item schema:description ?itemDescription_en. FILTER(LANG(?itemDescription_en) = "en") }
   OPTIONAL { ?item schema:description ?itemDescription_de. FILTER(LANG(?itemDescription_de) = "de") }
@@ -101,6 +106,10 @@ SELECT DISTINCT ?item ?itemDescription_en ?itemDescription_de ?inception
   OPTIONAL { ?item wdt:P276 ?location. }
   OPTIONAL { ?item wdt:P5816 ?condition. }
   OPTIONAL { ?item wdt:P2092 ?bildindex. }
+  OPTIONAL { ?item rdfs:label ?itemLabel_de. FILTER(LANG(?itemLabel_de) = "de") }
+  OPTIONAL { ?item rdfs:label ?itemLabel_mul. FILTER(LANG(?itemLabel_mul) = "mul") }
+  # materials already marked as the painting support (P518 = Q861259)
+  OPTIONAL { ?item p:P186 [ ps:P186 ?supportMaterial; pq:P518 wd:Q861259 ]. }
 }
 """
 )

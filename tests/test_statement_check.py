@@ -18,6 +18,7 @@ from src.statement_check import (
     normalize_coordinate,
     normalize_for_comparison,
     parse_coordinate,
+    require_value_qualifiers,
     run_statement_check,
     unify_wikidata_results,
     write_quickstatements_csv,
@@ -716,3 +717,97 @@ class TestRunStatementCheck:
         stats = run_statement_check("buildings", check)
         assert stats is not None
         assert stats["existing"] == 1
+
+
+class TestLabels:
+    def test_label_only_for_items_without_one(self):
+        potential = {
+            "Q1": {"Lde": {"Joseph Feill"}},
+            "Q2": {"Lde": {"Andreas Römer"}},
+            "Q3": {"Lde": {"Heiko Laß"}},
+            "Q4": {"Lde": {"A", "B"}},  # two CbDD records, two names
+        }
+        existing = {
+            "Q2": {"Lde": {"Andreas Roemer"}},
+            "Q3": {"Lmul": {"Heiko Laß"}},
+        }
+        assert compute_missing(potential, existing) == {"Q1": {"Lde": ["Joseph Feill"]}}
+
+    def test_overwrite_descriptions_does_not_touch_labels(self):
+        potential = {"Q1": {"Lde": {"Neu"}}}
+        existing = {"Q1": {"Lde": {"Alt"}}}
+        assert compute_missing(potential, existing, overwrite_descriptions=True) == {}
+
+    def test_labels_are_quoted_and_unreferenced(self, tmp_path):
+        out = tmp_path / "o.qs"
+        write_quickstatements_v1(
+            {"Q1": {"Lde": ["Joseph Feill"]}}, str(out), {"Q1": "a"}
+        )
+        assert out.read_text(encoding="utf-8") == 'Q1\tLde\t"Joseph Feill"\n'
+
+
+QUALIFIED_KEYS = {"material": "P186", "supportMaterial": "P186#qualified"}
+SUPPORT_VQ = {"P186": {"Q12321255": SUPPORT}}
+
+
+class TestRequireValueQualifiers:
+    def test_unqualified_support_counts_as_missing(self):
+        existing = {
+            "Q1": {"P186": {"Q12321255", "Q296955"}},
+            "Q2": {"P186": {"Q12321255"}, "P186#qualified": {"Q12321255"}},
+        }
+        result = require_value_qualifiers(existing, SUPPORT_VQ, QUALIFIED_KEYS)
+        assert result["Q1"]["P186"] == {"Q296955"}
+        assert result["Q2"]["P186"] == {"Q12321255"}
+        assert existing["Q1"]["P186"] == {"Q12321255", "Q296955"}  # unchanged
+
+    def test_without_the_qualified_key_nothing_changes(self):
+        existing = {"Q1": {"P186": {"Q12321255"}}}
+        result = require_value_qualifiers(existing, SUPPORT_VQ, {"material": "P186"})
+        assert result == existing
+
+
+class TestRunWithTerms:
+    def test_labels_pass_the_live_check_and_qualifier_is_added(
+        self, tmp_path, monkeypatch
+    ):
+        monkeypatch.chdir(tmp_path)
+        write_csv(
+            tmp_path / "existing.csv",
+            ["wikidata_qid", "material", "label", "ID"],
+            [["Q1", "Q12321255", "Erster", "id-1"], ["Q2", "", "Zweiter", "id-2"]],
+        )
+        (tmp_path / "wd.json").write_text(
+            json.dumps(
+                [{"item": "http://www.wikidata.org/entity/Q1", "material": "Q12321255"}]
+            ),
+            encoding="utf-8",
+        )
+        check = {
+            "existing_csv": "existing.csv",
+            "wd_query_json": "wd.json",
+            "output_csv": "out.csv",
+            "column_to_pid": {"material": "P186", "label": "Lde"},
+            "wd_query_key_to_pid": {
+                "material": "P186",
+                "supportMaterial": "P186#qualified",
+            },
+            "value_qualifiers": {"P186": {"Q12321255": SUPPORT}},
+        }
+
+        def lookup(qids):
+            assert qids == ["Q1", "Q2"]
+            # Q2 got a label after the SPARQL results were cached
+            return {
+                "Q1": {"labels": set(), "descriptions": set()},
+                "Q2": {"labels": {"de"}, "descriptions": set()},
+            }
+
+        stats = run_statement_check("paintings", check, term_lookup=lookup)
+
+        ref = '\tS248\tQ107174967\tS10626\t"id-1"'
+        assert (tmp_path / "out.qs").read_text().splitlines() == [
+            'Q1\tLde\t"Erster"',
+            "Q1\tP186\tQ12321255\tP518\tQ861259" + ref,
+        ]
+        assert stats is not None and stats["missing"] == 2

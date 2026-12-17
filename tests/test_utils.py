@@ -9,7 +9,9 @@ from src.utils import (
     join_list_field,
     map_and_join,
     map_position_to_wd,
+    natural_name,
     process_verbal_dating,
+    term_text,
     with_derived_columns,
 )
 
@@ -151,3 +153,36 @@ class TestFullAddress:
         row = {"addressStreet": "Taschenberg 2", "addressZip": "01067"}
         assert with_derived_columns(row)["fullAddress"] == "Taschenberg 2, 01067"
         assert with_derived_columns(row)["addressZip"] == "01067"
+
+
+class TestNaturalName:
+    @pytest.mark.parametrize(
+        ("cbdd", "label"),
+        [
+            ("Feill, Joseph", "Joseph Feill"),
+            ("Galli da Bibiena, Giuseppe", "Giuseppe Galli da Bibiena"),
+            ("Brockdorff, Cai Lorenz von", "Cai Lorenz von Brockdorff"),
+            ("Albersdorf, Helena von", "Helena von Albersdorf"),
+            (
+                "Vöhlin von Frickenhausen, Hans Christoph I.",
+                "Hans Christoph I. Vöhlin von Frickenhausen",
+            ),
+            ("Asam", "Asam"),
+            # left for a person: titles, territories, suffixes, notes
+            ("Heintz, Joseph, d. Ä.", ""),
+            ("Gebhard Xaver, Waldburg - Waldsee, Graf", ""),
+            ("Kopp, Gottfried (1652–1723)", ""),
+            ("Meister, ?", ""),
+            ("Gräfin zu Münster-Ledenburg", ""),
+            ("Lollio gen. Sadeler, Johann", ""),
+            ("", ""),
+        ],
+    )
+    def test_natural_order(self, cbdd, label):
+        assert natural_name(cbdd) == label
+
+
+class TestTermText:
+    def test_long_text_is_cut_to_250(self):
+        assert len(term_text("x" * 300)) == 250
+        assert term_text(" a\n b ") == "a b"

@@ -468,6 +468,8 @@ def creation_claims(eid: str, e: dict, kind: str, incoming) -> list[dict]:
         {**e, "processedDating": process_verbal_dating(e.get("verbaleDating"))}
     )
     for col, pid in check["column_to_pid"].items():
+        if not pid.startswith("P"):
+            continue  # labels/descriptions: a new item's terms come from labels
         raw = str(row.get(col) or "").strip()
         if pid in value_maps:
             raw = value_maps[pid].get(

@@ -18,6 +18,7 @@ CBDDsync/
 │   ├── test_utils.py
 │   ├── test_entity_check.py
 │   ├── test_quickstatements.py
+│   ├── test_live_terms.py
 │   ├── test_update_queries.py
 │   └── test_statement_check.py
 ├── src/
@@ -25,7 +26,8 @@ CBDDsync/
 │   ├── entity_check.py         # Compares entities between CbDD and Wikidata; writes missing/existing CSVs
 │   ├── statement_check.py      # Generic statement-comparison engine; runs one check per entity type
 │   ├── update_queries.py       # Re-runs the Wikidata queries on query-next.wikidata.org → sources/query*.{csv,json}
-│   ├── quickstatements.py      # QuickStatements 3.0 V1 command rendering (+/- prefixes, qualifiers, refs)
+│   ├── quickstatements.py      # QuickStatements 3 rendering (V1 + QS3 edit commands) and line checker
+│   ├── live_terms.py           # Live wbgetentities check: never replace an existing label/description
 │   └── utils.py                # Pure helper functions (date parsing, field mapping, bildindex extraction)
 ├── sources/                    # Input files (not committed — must be supplied before running)
 │   ├── query.csv               # Wikidata SPARQL result: item URL + deckenmalerei_eu_ID
@@ -195,10 +197,25 @@ QuickStatements 3.0 batch, V1 commands: `<QID>\t<PID>\t<value>[\tS248\tQ10717496
 one per statement, same value formats as the CSV but strings (including
 descriptions) always quoted. The reference (stated in CbDD + deckenmalerei.eu
 ID, constants `CBDD_SOURCE_QID` / `CBDD_ID_PID` in `src/config.py`) goes on
-every statement except descriptions. No `+` prefix: QuickStatements merges into
-an existing statement with the same value, so batches are safe to re-run.
-`src.quickstatements.qs_line` also supports `+` (force new) and `-` (remove),
-for future batches that correct wrong statements on existing items.
+every statement except labels and descriptions. No `+` prefix: QuickStatements
+merges into an existing statement with the same value, so batches are safe to
+re-run, and a line for a statement that is there but lacks a qualifier adds it
+(used for P186 supports without `P518 = Q861259`, see `value_qualifiers`).
+
+Labels (`Lde`) and descriptions (`Dde`/`Den`) replace what an item has, so they
+are only proposed where the item has none (labels: none in that language and no
+`mul` label; people only for plain "Surname, Given" names without a title), and
+`src/live_terms.py` re-checks every one against the live API before writing:
+query-next is load-balanced over backends that are not always in sync. If that
+check fails, no terms are written. Labels are never overwritten;
+`--overwrite-descriptions` only affects descriptions.
+
+`src.quickstatements` follows the model of wikibase-ingest's `qs.py`: `qs_line`
+supports `+`/`-` prefixes, ranks (`R+`/`R0`/`R-`) and further reference blocks
+(`!S…`); `qs_remove_statement`, `qs_switch_value`, `qs_switch_property`,
+`qs_remove_qualifier`, `qs_remove_reference`, `qs_merge` render the
+QuickStatements 3 edit commands. `write_qs_file` runs `check_qs_lines` and
+refuses to write a batch with a line QuickStatements would reject.
 
 ---
 

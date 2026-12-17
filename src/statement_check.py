@@ -28,12 +28,18 @@ from src.config import (
     COORDINATE_TOLERANCE_M,
     STATEMENT_CHECKS,
 )
+from src.live_terms import Lookup, drop_existing_terms, fetch_terms
 from src.quickstatements import qs_line, qs_string, write_qs_file
 from src.utils import with_derived_columns
 
 # Property groupings that drive value formatting / comparison. These are keyed by
 # Wikidata property ID so they apply uniformly across all entity types.
 DESCRIPTION_PIDS = {"Den", "Dde"}
+# Labels; "Lmul" is only read from Wikidata (a mul label blocks every language)
+LABEL_PIDS = {"Lde", "Len", "Lmul"}
+TERM_PIDS = DESCRIPTION_PIDS | LABEL_PIDS
+# "<pid>#qualified": values whose statement already has the value_qualifiers
+QUALIFIED_SUFFIX = "#qualified"
 DATE_PIDS = {"P571"}
 DIMENSION_PIDS = {"P2049", "P2043", "P2048", "P2386"}  # width/length/height/diameter
 # CbDD dimensions are in metres (Q11573), as are the existing Wikidata values.
@@ -70,8 +76,8 @@ def format_qs_value(pid: str, val: str) -> str:
     - Configured string properties get quoted
     - Monolingual text properties get the lang:"text" form
     """
-    if pid in DESCRIPTION_PIDS:
-        # Descriptions are plain strings
+    if pid in TERM_PIDS:
+        # Labels and descriptions are plain strings
         return val
     if pid in MONOLINGUAL_PIDS:
         return f"{MONOLINGUAL_PIDS[pid]}:{qs_string(val)}"
@@ -337,6 +343,34 @@ def add_value_qualifiers(
     return merged
 
 
+def require_value_qualifiers(
+    existing: dict[str, dict[str, set]],
+    value_qualifiers: dict[str, dict[str, list[tuple[str, str]]]],
+    key_to_pid: dict[str, str],
+) -> dict[str, dict[str, set]]:
+    """
+    Count a statement whose value has ``value_qualifiers`` as existing only if
+    it already carries them, i.e. its value is also under "<pid>#qualified".
+
+    Applies only to pids for which the query provides that key; the others are
+    left as they are. Returns a new dict.
+    """
+    checked = {
+        pid for pid in value_qualifiers if pid + QUALIFIED_SUFFIX in key_to_pid.values()
+    }
+    result: dict[str, dict[str, set]] = {}
+    for qid, props in existing.items():
+        result[qid] = dict(props)
+        for pid in checked & props.keys():
+            qualified = props.get(pid + QUALIFIED_SUFFIX, set())
+            result[qid][pid] = {
+                v
+                for v in props[pid]
+                if v not in value_qualifiers[pid] or v in qualified
+            }
+    return result
+
+
 def load_cbdd_ids(csv_path: str) -> dict[str, str]:
     """
     Map each QID in an existing_*.csv to its deckenmalerei.eu ID.
@@ -402,6 +436,12 @@ def compute_missing(
             ):
                 continue
             if pid in only_if_absent and (existing_values or len(values) != 1):
+                continue
+            # A label is never replaced: only for items without one in that
+            # language (or "mul"), and only when the CbDD gives exactly one.
+            if pid in LABEL_PIDS and (
+                existing_values or existing.get(qid, {}).get("Lmul") or len(values) != 1
+            ):
                 continue
             # Normalize existing values for comparison
             existing_normalized = {
@@ -517,7 +557,7 @@ def write_quickstatements_v1(
             )
             for pid in sorted(missing[qid]):
                 for val in missing[qid][pid]:
-                    if pid in DESCRIPTION_PIDS:
+                    if pid in TERM_PIDS:
                         yield qs_line(qid, pid, qs_string(val))
                     else:
                         yield qs_line(
@@ -537,14 +577,19 @@ def write_quickstatements_v1(
 
 
 def run_statement_check(
-    label: str, check: dict, overwrite_descriptions: bool = False
+    label: str,
+    check: dict,
+    overwrite_descriptions: bool = False,
+    term_lookup: Lookup = fetch_terms,
 ) -> dict | None:
     """
     Run the statement check for one entity type.
 
     Returns a stats dict, or None if required input files are missing (in which
     case a note is printed and the check is skipped). See ``compute_missing``
-    for ``overwrite_descriptions``.
+    for ``overwrite_descriptions``. Proposed labels and descriptions are
+    checked with ``term_lookup`` (the live Wikidata API) before they are
+    written; see src.live_terms.
     """
     existing_csv = check["existing_csv"]
     wd_query_json = check["wd_query_json"]
@@ -557,7 +602,11 @@ def run_statement_check(
 
     with open(wd_query_json, encoding="utf-8") as f:
         wd_raw = json.load(f)
-    existing = unify_wikidata_results(wd_raw, check["wd_query_key_to_pid"])
+    existing = require_value_qualifiers(
+        unify_wikidata_results(wd_raw, check["wd_query_key_to_pid"]),
+        check.get("value_qualifiers", {}),
+        check["wd_query_key_to_pid"],
+    )
 
     potential = build_potential_statements(existing_csv, check)
     missing = compute_missing(
@@ -567,6 +616,14 @@ def run_statement_check(
         check.get("only_if_absent", ()),
         check.get("postal_code_in"),
     )
+    missing, dropped_terms = drop_existing_terms(
+        missing, term_lookup, overwrite_descriptions, TERM_PIDS
+    )
+    if dropped_terms:
+        print(
+            f"    {dropped_terms} label(s)/description(s) dropped: "
+            "the item has one now (live check)"
+        )
 
     Path(output_csv).parent.mkdir(parents=True, exist_ok=True)
     qualifiers = add_value_qualifiers(
@@ -585,6 +642,8 @@ def run_statement_check(
         for props in existing.values()
         for pid, vals in props.items()
         if not pid.startswith("itemLabel")
+        and pid != "Lmul"
+        and not pid.endswith(QUALIFIED_SUFFIX)
     )
     total_potential = sum(
         len(vals) for props in potential.values() for vals in props.values()

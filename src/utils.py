@@ -179,4 +179,53 @@ def with_derived_columns(row: dict) -> dict:
         "fullAddress": full_address(
             row.get("addressStreet"), row.get("addressZip"), row.get("addressLocality")
         ),
+        # German labels: a person's name in natural order, or the CbDD title
+        "personLabel_de": natural_name(row.get("appellation")),
+        "titleLabel_de": term_text(row.get("appellation")),
     }
+
+
+# Name particles CbDD writes after the given name: "Brockdorff, Cai Lorenz von"
+NAME_PARTICLE = re.compile(
+    r"\s+(von und zu|von der|von dem|von|zu|vom|de|di|da|del|van|van der)$"
+)
+# Titles in a CbDD name: such names need a person to build the label
+NAME_TITLE = re.compile(
+    r"\b(Abt|Äbtissin|Fürstäbtissin|Fürstabt|Propst|Pröpstin|Prior|Priorin"
+    r"|Freiherr|Freifrau|Freiin|Graf|Gräfin|Gäfin|Reichsgraf|Reichsgräfin|Fürst"
+    r"|Fürstin|Herzog|Herzogin|Markgraf|Markgräfin|Landgraf|Landgräfin|Kurfürst"
+    r"|Kurfürstin|König|Königin|Kaiser|Kaiserin|Prinz|Prinzessin|Bischof"
+    r"|Fürstbischof|Erzbischof|Kardinal|Pfalzgraf|Pfalzgräfin|Edler|Ritter|Pater"
+    r"|Frater|geb|gen|Dr)\b"
+)
+MAX_TERM = 250  # Wikidata's limit for labels and descriptions
+
+
+def natural_name(appellation: Any) -> str:
+    """
+    A CbDD person name ("Surname, Given") in the natural order Wikidata labels
+    use ("Given Surname"), or "" when that order is not safe to derive.
+
+    Only the plain two-part form is converted, with a trailing particle moved
+    before the surname. Names with further parts (territories, "d. Ä."), a
+    title (Graf, Abt, geb., …) or a parenthesis are left for a person to label.
+    """
+    name = re.sub(r"\s+", " ", str(appellation or "")).strip()
+    if not name or "(" in name or "?" in name or NAME_TITLE.search(name):
+        return ""
+    parts = [p.strip() for p in name.split(",")]
+    if len(parts) == 1:
+        return name
+    if len(parts) != 2 or not all(parts):
+        return ""
+    surname, given = parts
+    m = NAME_PARTICLE.search(given)
+    if m:
+        given, surname = given[: m.start()], f"{m.group(1)} {surname}"
+    return term_text(f"{given} {surname}")
+
+
+def term_text(text: Any) -> str:
+    """A label/description Wikidata accepts: one line, at most 250 characters."""
+    text = re.sub(r"\s+", " ", str(text or "")).strip()
+    return text if len(text) <= MAX_TERM else text[: MAX_TERM - 1] + "…"

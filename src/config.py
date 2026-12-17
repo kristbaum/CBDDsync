@@ -204,6 +204,7 @@ PAINTING_COLUMN_TO_PID = {
     "description_de": "Dde",  # description German
     "location": "P276",  # location #
     "condition": "P5816",  # state of conservation
+    "titleLabel_de": "Lde",  # German label, only for items without one
 }
 
 # Mapping from Wikidata query JSON keys to property IDs
@@ -224,6 +225,10 @@ WD_QUERY_KEY_TO_PID = {
     "location": "P276",
     "condition": "P5816",
     "bildindex": "P2092",
+    "itemLabel_de": "Lde",
+    "itemLabel_mul": "Lmul",  # a "mul" label counts as a label in every language
+    # P186 values whose statement already has P518 = painting support
+    "supportMaterial": "P186#qualified",
 }
 
 # Value maps used when building statements from the existing_*.csv files.
@@ -269,7 +274,16 @@ COORDINATE_TOLERANCE_M = 100
 #                        no qualifier)
 #   value_qualifiers     optional {pid: {value: [(qualifier pid, value), ...]}}
 #                        — fixed qualifiers for statements with that value
-#                        (e.g. P186 canvas -> P518 painting support)
+#                        (e.g. P186 canvas -> P518 painting support). If
+#                        wd_query_key_to_pid maps a key to "<pid>#qualified"
+#                        (the values whose statement already carries them),
+#                        a statement without them counts as missing, and its
+#                        line adds them (QuickStatements merges into it).
+#
+# Labels (Lde, …) are only proposed for items without a label in that language
+# or "mul", and only when the CbDD gives a single one; descriptions (Dde, …)
+# only for items without one unless --overwrite-descriptions. Both are checked
+# against the live Wikidata API before they are written (src/live_terms.py).
 STATEMENT_CHECKS = {
     "people": {
         "existing_csv": "existing/existing_people.csv",
@@ -277,9 +291,15 @@ STATEMENT_CHECKS = {
         "output_csv": "missing/missing_people_statements.csv",
         "column_to_pid": {
             "gender": "P21",  # sex or gender
+            # "Given Surname", only for plain "Surname, Given" names
+            "personLabel_de": "Lde",  # German label, only for items without one
         },
         "value_maps": {"P21": GENDER_MAP},
-        "wd_query_key_to_pid": {"gender": "P21"},
+        "wd_query_key_to_pid": {
+            "gender": "P21",
+            "itemLabel_de": "Lde",
+            "itemLabel_mul": "Lmul",
+        },
     },
     "buildings": {
         "existing_csv": "existing/existing_buildings.csv",
