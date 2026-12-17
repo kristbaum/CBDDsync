@@ -311,6 +311,32 @@ def load_qualifiers(csv_path: str, check: dict) -> Qualifiers:
     return qualifiers
 
 
+def add_value_qualifiers(
+    qualifiers: Qualifiers,
+    missing: dict[str, dict[str, list]],
+    value_qualifiers: dict[str, dict[str, list[tuple[str, str]]]],
+) -> Qualifiers:
+    """
+    Attach the check's ``value_qualifiers`` to the missing statements whose
+    value they name, after any row qualifiers. Returns a new Qualifiers dict.
+    """
+    merged: Qualifiers = {
+        qid: {pid: {v: list(p) for v, p in vals.items()} for pid, vals in props.items()}
+        for qid, props in qualifiers.items()
+    }
+    for qid, props in missing.items():
+        for pid, vals in props.items():
+            fixed = value_qualifiers.get(pid, {})
+            for val in vals:
+                pairs = fixed.get(val)
+                if not pairs:
+                    continue
+                current = merged.setdefault(qid, {}).setdefault(pid, {})
+                current.setdefault(val, [])
+                current[val] += [p for p in pairs if p not in current[val]]
+    return merged
+
+
 def load_cbdd_ids(csv_path: str) -> dict[str, str]:
     """
     Map each QID in an existing_*.csv to its deckenmalerei.eu ID.
@@ -543,7 +569,11 @@ def run_statement_check(
     )
 
     Path(output_csv).parent.mkdir(parents=True, exist_ok=True)
-    qualifiers = load_qualifiers(existing_csv, check)
+    qualifiers = add_value_qualifiers(
+        load_qualifiers(existing_csv, check),
+        missing,
+        check.get("value_qualifiers", {}),
+    )
     count = write_quickstatements_csv(missing, output_csv, qualifiers)
     output_qs = str(Path(output_csv).with_suffix(".qs"))
     write_quickstatements_v1(

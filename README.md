@@ -29,12 +29,13 @@ Summary of existing entities (in query.csv):
 
 query.csv exists to prevent unnessecary queries to the WD-query service and has the following format:
 
-All queries below run against [QLever's Wikidata endpoint](https://qlever.dev/wikidata)
-(`https://qlever.dev/api/wikidata`), which `src/update_queries.py` (and `setup.py`) uses instead of the
-official Wikidata Query Service. Unlike WDQS, QLever has no built-in prefix
-registry or `SERVICE wikibase:label` support, so every prefix used is
-declared explicitly and labels/descriptions are fetched via `schema:description`
-directly rather than the label service.
+All queries below run against the Wikidata Query Service at
+[query-next.wikidata.org](https://query-next.wikidata.org/)
+(`https://query-next.wikidata.org/sparql`), which `src/update_queries.py` (and `setup.py`) uses.
+Every prefix used is declared explicitly and labels/descriptions are fetched via
+`schema:description` rather than `SERVICE wikibase:label`, so the queries also run
+unchanged on endpoints without a prefix registry or label service, such as
+[QLever](https://qlever.dev/wikidata).
 
 ```sparql
 PREFIX wd: <http://www.wikidata.org/entity/>
@@ -106,7 +107,7 @@ SELECT DISTINCT ?item ?gender WHERE {
 
 ### Building Statement Query
 
-Result keys: `item`, `inception` (**P571**), `streetAddress` (**P6375**, all ranks), `postalCode` (**P281**, all ranks), `coordinate` (**P625**, returned as a `POINT(lng lat)` WKT literal — QLever uses uppercase `POINT`, unlike WDQS's `Point`; `normalize_coordinate` in `src/statement_check.py` accepts both). Save as `sources/query_building_statements.json`.
+Result keys: `item`, `inception` (**P571**), `streetAddress` (**P6375**, all ranks), `postalCode` (**P281**, all ranks), `coordinate` (**P625**, returned as a `POINT(lng lat)` WKT literal — some endpoints write `Point` instead; `normalize_coordinate` in `src/statement_check.py` accepts both). Save as `sources/query_building_statements.json`.
 
 ```sparql
 SELECT DISTINCT ?item ?inception ?streetAddress ?postalCode ?coordinate WHERE {
@@ -208,14 +209,14 @@ uv run sync.py      # run the analysis
 
 `setup.py` replaces every file in `sources/`: it downloads `entities.json`,
 `relations.json`, and `resources.json` from the deckenmalerei.eu dump on
-GitHub, and runs the SPARQL queries documented below on QLever to
+GitHub, and runs the SPARQL queries documented below on query-next.wikidata.org to
 (re-)generate `query.csv` and each `query_<type>_statements.json`.
 
 ### Updating only the Wikidata query results
 
 The dumps change rarely, Wikidata changes daily. To refresh just `query.csv`
 and the `query_<type>_statements.json` files, run the queries directly on
-[qlever.dev](https://qlever.dev/wikidata):
+[query-next.wikidata.org](https://query-next.wikidata.org/):
 
 ```bash
 uv run setup.py --wikidata-only                        # all query files
@@ -225,9 +226,8 @@ uv run python -m src.update_queries entities paintings # only some of them
 
 Names: `entities` (`query.csv`), `people`, `buildings`, `paintings`, `rooms`,
 `room_sequences`. A file is only replaced when its query succeeds. The queries
-live in [src/update_queries.py](src/update_queries.py). They are written for
-QLever; to port a query drafted on query.wikidata.org (label service, implicit
-prefixes), convert it with [To QLever](https://to-qlever.toolforge.org/).
+live in [src/update_queries.py](src/update_queries.py). They declare
+every prefix and use no label service, so they stay portable to QLever.
 
 ## Agentic reconciliation skill
 

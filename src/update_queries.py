@@ -1,8 +1,8 @@
 """
 update_queries.py
 
-Re-runs the Wikidata SPARQL queries on QLever (qlever.dev) and replaces the
-cached results in sources/:
+Re-runs the Wikidata SPARQL queries on the Wikidata Query Service
+(query-next.wikidata.org) and replaces the cached results in sources/:
 
   - query.csv
       every item carrying a deckenmalerei.eu ID (P10626)
@@ -15,9 +15,8 @@ Usage (from the repository root):
     uv run python -m src.update_queries                 # all files
     uv run python -m src.update_queries people paintings  # only these
 
-The queries are written for QLever: every prefix is declared and there is no
-label service. To port a query drafted on query.wikidata.org, paste it into
-https://to-qlever.toolforge.org/ first.
+Every prefix is declared explicitly and there is no label service, so the
+queries also run unchanged on QLever (https://qlever.dev/api/wikidata).
 """
 
 import argparse
@@ -30,11 +29,11 @@ from pathlib import Path
 
 SOURCES_DIR = Path("sources")
 
-QLEVER_ENDPOINT = "https://qlever.dev/api/wikidata"
+SPARQL_ENDPOINT = "https://query-next.wikidata.org/sparql"
 USER_AGENT = "CBDDsync/0.1 (https://github.com/kristbaum/CBDDsync)"
 
-# QLever, unlike the official Wikidata Query Service, has no built-in prefix
-# registry — every prefix used below must be declared explicitly.
+# Declared explicitly rather than relying on WDQS's built-in prefixes, so the
+# queries stay portable to endpoints without them (e.g. QLever).
 PREFIXES = """
 PREFIX wd: <http://www.wikidata.org/entity/>
 PREFIX wdt: <http://www.wikidata.org/prop/direct/>
@@ -130,19 +129,21 @@ QUERIES = {
 }
 
 
-def fetch(url: str, accept: str) -> bytes:
-    request = urllib.request.Request(
-        url, headers={"User-Agent": USER_AGENT, "Accept": accept}
-    )
+def fetch(url: str, accept: str, data: bytes | None = None) -> bytes:
+    headers = {"User-Agent": USER_AGENT, "Accept": accept}
+    if data is not None:
+        headers["Content-Type"] = "application/x-www-form-urlencoded"
+    request = urllib.request.Request(url, data=data, headers=headers)
     with urllib.request.urlopen(request) as response:
         return response.read()
 
 
 def run_sparql_query(query: str, accept: str) -> bytes:
     # Content negotiation via the Accept header is what the SPARQL protocol
-    # actually honors; a "format" query param is unreliable.
-    url = f"{QLEVER_ENDPOINT}?{urllib.parse.urlencode({'query': query})}"
-    return fetch(url, accept=accept)
+    # actually honors; a "format" query param is unreliable. POST keeps the
+    # long statement queries out of the URL.
+    body = urllib.parse.urlencode({"query": query}).encode()
+    return fetch(SPARQL_ENDPOINT, accept=accept, data=body)
 
 
 def simplify_bindings(raw_json: bytes) -> list[dict]:
@@ -189,7 +190,7 @@ def update_queries(names: list[str]) -> int:
     SOURCES_DIR.mkdir(parents=True, exist_ok=True)
     failed = 0
     for name in select_queries(names):
-        print(f"Querying QLever for {name}...")
+        print(f"Querying Wikidata for {name}...")
         try:
             print(f"  -> {update_query(name)}")
         except (urllib.error.URLError, ValueError, KeyError) as e:
@@ -201,7 +202,10 @@ def update_queries(names: list[str]) -> int:
 
 def main() -> None:
     ap = argparse.ArgumentParser(
-        description="Re-run the Wikidata queries on qlever.dev and update sources/."
+        description=(
+            "Re-run the Wikidata queries on query-next.wikidata.org "
+            "and update sources/."
+        )
     )
     ap.add_argument(
         "names",

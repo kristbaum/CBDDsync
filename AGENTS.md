@@ -24,7 +24,7 @@ CBDDsync/
 │   ├── config.py               # All mappings (sType→label, columns, WD property IDs, value maps)
 │   ├── entity_check.py         # Compares entities between CbDD and Wikidata; writes missing/existing CSVs
 │   ├── statement_check.py      # Generic statement-comparison engine; runs one check per entity type
-│   ├── update_queries.py       # Re-runs the Wikidata queries on qlever.dev → sources/query*.{csv,json}
+│   ├── update_queries.py       # Re-runs the Wikidata queries on query-next.wikidata.org → sources/query*.{csv,json}
 │   ├── quickstatements.py      # QuickStatements 3.0 V1 command rendering (+/- prefixes, qualifiers, refs)
 │   └── utils.py                # Pure helper functions (date parsing, field mapping, bildindex extraction)
 ├── sources/                    # Input files (not committed — must be supplied before running)
@@ -121,7 +121,8 @@ uv run python -m src.update_queries [entities|people|buildings|paintings|rooms|r
 `setup.py` downloads the dumps and then calls the same module
 (`uv run setup.py --wikidata-only` skips the download). The SPARQL
 queries in `src/update_queries.py` are the source of truth (README.md mirrors
-them); they target QLever, so declare every prefix and use no label service.
+them); they run on `https://query-next.wikidata.org/sparql`; declare every prefix
+and use no label service so they stay portable to QLever.
 
 ### Development commands
 

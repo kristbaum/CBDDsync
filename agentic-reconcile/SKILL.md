@@ -405,10 +405,9 @@ descriptive `User-Agent`):
 - Full text: `…/w/api.php?action=query&list=search&srsearch=<text> haswbstatement:P31=Q5&format=json`
 - Exact identifier: `…/w/api.php?action=query&list=search&srsearch=haswbstatement:P227=<GND>&format=json`
 - Items: `wbgetentities` with up to 50 `ids=Q1|Q2|…`, much faster than one query per item.
-- SPARQL: `https://query.wikidata.org/sparql` (WDQS, has `wikibase:around`;
-  answers 502/429 now and then, retry with a pause). QLever
-  (`https://qlever.dev/api/wikidata`) is faster for plain lookups but has no
-  label or geo service.
+- SPARQL: `https://query-next.wikidata.org/sparql` (Wikidata Query Service;
+  has the label service but not `wikibase:around`, so filter coordinates by
+  distance with `geof:distance`; answers 502/429 now and then, retry with a pause).
 
 Works of a candidate person (to compare with the CbDD works):
 

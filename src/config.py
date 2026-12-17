@@ -123,17 +123,50 @@ COLUMNS_EXISTING = {
 }
 
 PRODUCTION_METHOD_MAP = {
-    # technique -> Wikidata Q id
-    "FRESCO_PAINTING_TECHNIQUE": "Q134194",
-    "OIL_PAINTING_TECHNIQUE": "Q174705",
+    # technique -> Wikidata Q id (P2079, fabrication method)
+    "FRESCO_PAINTING_TECHNIQUE": "Q134194",  # fresco painting
+    "OIL_PAINTING_TECHNIQUE": "Q174705",  # oil painting
+    "FRESCO_SECCO_TECHNIQUE": "Q2263612",  # fresco-secco (Seccomalerei)
+    "TEMPERA_PAINTING_TECHNIQUE": "Q28951616",  # tempera painting
+    "STUCCOING": "Q124132001",  # stuccoing (Stuckieren)
+    "GILDING_TECHNIQUE": "Q1334300",  # gilding
+    # Not mapped (no Wikidata item for the technique, or it is ambiguous):
+    #   MIXED_TECHNIQUE: Q17141444 is the egg tempera + oil Mischtechnik; in
+    #     the CbDD it mostly means fresco/secco mixtures on plaster
+    #   DISTEMPER_PAINTING_TECHNIQUE, CASEIN_PAINTING_TECHNIQUE: no technique
+    #     items (the paints are mapped in PRODUCTION_MATERIAL_MAP)
+    #   WHITEWASH_TECHNIQUE, STUCCO_LUSTRO_TECHNIQUE, COLORING_PROCESS
 }
 
+# Materials that form the painting support get P518 (applies to part) =
+# painting support, as on most paintings in Wikidata (canvas, panel, paper);
+# paints and plaster take no qualifier.
+PAINTING_SUPPORT_QID = "Q861259"
+
 PRODUCTION_MATERIAL_MAP = {
-    # material -> Wikidata Q id
-    "CANVAS_TEXTILE_MATERIAL": "Q12321255",
-    "OIL_PAINT_PAINT": "Q296955",
-    "PLASTER_COMPOSITE_COATING": "Q572879",
+    # material -> Wikidata Q id (P186, made from material)
+    "CANVAS": "Q12321255",  # canvas; was CANVAS_TEXTILE_MATERIAL before 2026_12
+    "WOOD": "Q287",  # wood; was WOOD_PLANT_MATERIAL before 2026_12
+    "PAPER_FIBER_PRODUCT": "Q11472",  # paper
+    "HESSIAN": "Q911285",  # hessian (Sackleinen)
+    "OIL_PAINT": "Q296955",  # oil paint; was OIL_PAINT_PAINT before 2026_12
+    "TEMPERA_PAINT": "Q175166",  # tempera; was TEMPERA before 2026_12
+    "DISTEMPER_PAINT": "Q1169888",  # distemper (Leimfarbe)
+    "CASEIN_PAINT": "Q265559",  # casein paint
+    "PLASTER_COMPOSITE_COATING": "Q572879",  # plasterwork (Putz)
+    "INTONACO": "Q4927228",  # intonaco
+    "ARRICCIO": "Q3623748",  # arriccio
+    "STUCCO": "Q33526",  # stucco
+    "STUCCO_MARBLE": "Q1415022",  # scagliola (Stuckmarmor)
+    "GOLD_METAL": "Q897",  # gold
+    "GOLD_LEAF": "Q929186",  # gold leaf
+    "CLAY": "Q42302",  # clay
+    # Not mapped: CHALK. It occurs almost only with fresco/secco, so it may be
+    # lime (Q250423) rather than chalk (Q183670); check before mapping.
 }
+
+# Supports among the mapped materials (Wikidata Q ids)
+PAINTING_SUPPORT_MATERIALS = {"Q12321255", "Q287", "Q11472", "Q911285"}
 
 POSITION_MAP = {
     "ceiling": "Q1181933",
@@ -234,6 +267,9 @@ COORDINATE_TOLERANCE_M = 100
 #                        taken from the same row and attached to every
 #                        statement of that pid (rows with an empty column get
 #                        no qualifier)
+#   value_qualifiers     optional {pid: {value: [(qualifier pid, value), ...]}}
+#                        — fixed qualifiers for statements with that value
+#                        (e.g. P186 canvas -> P518 painting support)
 STATEMENT_CHECKS = {
     "people": {
         "existing_csv": "existing/existing_people.csv",
@@ -275,6 +311,12 @@ STATEMENT_CHECKS = {
         "output_csv": "missing/missing_painting_statements.csv",
         "column_to_pid": PAINTING_COLUMN_TO_PID,
         "wd_query_key_to_pid": WD_QUERY_KEY_TO_PID,
+        "value_qualifiers": {
+            "P186": {
+                qid: [("P518", PAINTING_SUPPORT_QID)]
+                for qid in sorted(PAINTING_SUPPORT_MATERIALS)
+            }
+        },
     },
     "rooms": {
         "existing_csv": "existing/existing_rooms.csv",

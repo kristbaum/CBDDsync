@@ -6,6 +6,7 @@ import json
 import pytest
 
 from src.statement_check import (
+    add_value_qualifiers,
     build_potential_statements,
     compute_missing,
     coordinate_distance_m,
@@ -478,6 +479,50 @@ class TestQualifiers:
             ["qid", "P186", "qal518"],
             ["Q1", "Q296955", "Q1384600"],
             ["Q2", "Q127458", ""],
+        ]
+
+
+SUPPORT = [("P518", "Q861259")]
+
+
+class TestValueQualifiers:
+    def test_fixed_qualifier_goes_only_on_the_named_value(self):
+        missing = {"Q1": {"P186": ["Q12321255", "Q296955"]}}
+        result = add_value_qualifiers({}, missing, {"P186": {"Q12321255": SUPPORT}})
+        assert result == {"Q1": {"P186": {"Q12321255": SUPPORT}}}
+
+    def test_row_qualifiers_are_kept_and_not_duplicated(self):
+        rows = {"Q1": {"P186": {"Q12321255": [("P1", "x"), *SUPPORT]}}}
+        missing = {"Q1": {"P186": ["Q12321255"]}}
+        result = add_value_qualifiers(rows, missing, {"P186": {"Q12321255": SUPPORT}})
+        assert result["Q1"]["P186"]["Q12321255"] == [("P1", "x"), *SUPPORT]
+        # the input is not modified
+        assert rows["Q1"]["P186"]["Q12321255"] == [("P1", "x"), *SUPPORT]
+
+    def test_run_statement_check_emits_the_support_qualifier(
+        self, tmp_path, monkeypatch
+    ):
+        monkeypatch.chdir(tmp_path)
+        write_csv(
+            tmp_path / "existing.csv",
+            ["wikidata_qid", "material", "ID"],
+            [["Q1", "Q12321255;Q296955", "id-1"]],
+        )
+        (tmp_path / "wd.json").write_text("[]", encoding="utf-8")
+        check = {
+            "existing_csv": "existing.csv",
+            "wd_query_json": "wd.json",
+            "output_csv": "out.csv",
+            "column_to_pid": {"material": "P186"},
+            "wd_query_key_to_pid": {"material": "P186"},
+            "value_qualifiers": {"P186": {"Q12321255": SUPPORT}},
+        }
+        run_statement_check("paintings", check)
+
+        ref = '\tS248\tQ107174967\tS10626\t"id-1"'
+        assert sorted((tmp_path / "out.qs").read_text().splitlines()) == [
+            "Q1\tP186\tQ12321255\tP518\tQ861259" + ref,
+            "Q1\tP186\tQ296955" + ref,
         ]
 
 

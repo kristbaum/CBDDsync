@@ -49,7 +49,7 @@ class TestJoinListField:
 
 
 MATERIAL_MAPPING = {
-    "OIL_PAINT_PAINT": "Q296955",
+    "OIL_PAINT": "Q296955",
     "PLASTER_COMPOSITE_COATING": "Q572879",
 }
 
@@ -60,19 +60,17 @@ class TestMapAndJoin:
         assert map_and_join([], MATERIAL_MAPPING) == ""
 
     def test_single_string_is_treated_as_one_item(self):
-        assert map_and_join("OIL_PAINT_PAINT", MATERIAL_MAPPING) == "Q296955"
+        assert map_and_join("OIL_PAINT", MATERIAL_MAPPING) == "Q296955"
 
     def test_list_is_mapped_and_joined(self):
         result = map_and_join(
-            ["OIL_PAINT_PAINT", "PLASTER_COMPOSITE_COATING"], MATERIAL_MAPPING
+            ["OIL_PAINT", "PLASTER_COMPOSITE_COATING"], MATERIAL_MAPPING
         )
         assert result == "Q296955;Q572879"
 
     def test_unmapped_values_are_dropped(self):
         assert map_and_join(["UNKNOWN_MATERIAL"], MATERIAL_MAPPING) == ""
-        assert (
-            map_and_join(["UNKNOWN", "OIL_PAINT_PAINT"], MATERIAL_MAPPING) == "Q296955"
-        )
+        assert map_and_join(["UNKNOWN", "OIL_PAINT"], MATERIAL_MAPPING) == "Q296955"
 
 
 class TestExtractGnd:
