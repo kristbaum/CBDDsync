@@ -12,21 +12,22 @@ adapter, write the batches, and write the CbDD evidence report.
    several items; statements already there become skips) and the CbDD hook
    (scripts/cbdd_preflight.py: duplicate records in CbDD). Any error stops
    here; nothing is written.
-2. `<run>/notes.json` (optional, written by the agent):
+   With --write, preflight also adds the fixes of the link property as
+   curator claims to the ingest file: a deprecation (withdrawn identifier
+   value) of a stale CbDD ID no longer in the dump, a removal of a
+   malformed one.
+2. `wikibase-ingest next`: batches/direct_NNN.qs (the P10626 links),
+   batches/curator_NNN.qs (GND/Bildindex, removals and deprecations, and
+   CREATE blocks of new items with --create) plus review sheets.
+3. `<run>/report.md`: every entity with its evidence, repairs (from the
+   ingest file's claims), and from `<run>/notes.json` (optional, written by
+   the agent):
 
        {"uncertain": {"<CbDD UUID>": "what would settle it"},
-        "removals": [{"line": "-Q1\\tP10626\\t\\"cbdd10059\\"", "why": "…"}],
         "cbdd_corrections": ["…"], "notes": ["…"]}
 
-   Removals are statements to delete on Wikidata (an ingest file only adds);
-   they go to `<run>/removals.qs` when they still apply. Stale CbDD IDs on
-   matched items (preflight warnings, adapter `link_values`) join them
-   automatically.
-3. `wikibase-ingest next`: batches/direct_NNN.qs (the P10626 links),
-   batches/curator_NNN.qs (GND/Bildindex, and CREATE blocks of new items
-   with --create) plus review sheets.
-4. `<run>/report.md`: every entity with its evidence, repairs, CbDD
-   corrections and notes.
+   Fixes on Wikidata found in review are claims in the ingest file (see
+   SKILL.md, "Repairs and corrections"), not notes.
 """
 
 import argparse
@@ -35,17 +36,11 @@ import json
 import re
 import subprocess
 import sys
-import urllib.parse
-import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ADAPTER = HERE.parent
 WIKIBASE_INGEST = HERE / "wikibase-ingest"
-UA = "CBDDsync-agentic-reconcile/0.4 (https://github.com/kristbaum/CBDDsync)"
-REMOVAL = re.compile(r"^-Q\d+\tP\d+\t\S.*$")
-# A preflight warning about a P10626 no longer in the dump, with its removal.
-STALE = re.compile(r"has a stale (P\d+) .*?remove it \((-Q\d+\tP\d+\t\"[^\"]*\")\)")
 MARK = {"+": "✓", "-": "✗", "0": "~"}
 PIPELINE = {"person": "people", "building": "buildings"}
 
@@ -54,25 +49,6 @@ def wikibase_ingest(*args: str) -> subprocess.CompletedProcess:
     return subprocess.run(
         [str(WIKIBASE_INGEST), *args], capture_output=True, text=True, check=False
     )
-
-
-def live_values(qid: str, prop: str) -> list[str]:
-    """Values of prop on the item as V1 text (strings quoted)."""
-    url = "https://www.wikidata.org/w/api.php?" + urllib.parse.urlencode(
-        {"action": "wbgetentities", "ids": qid, "props": "claims", "format": "json"}
-    )
-    with urllib.request.urlopen(
-        urllib.request.Request(url, headers={"User-Agent": UA}), timeout=60
-    ) as r:
-        item = json.load(r).get("entities", {}).get(qid, {})
-    out = []
-    for c in item.get("claims", {}).get(prop, []):
-        v = c["mainsnak"].get("datavalue", {}).get("value")
-        if isinstance(v, dict):
-            v = v.get("id") or v.get("text")
-        if v is not None:
-            out.append(v if re.fullmatch(r"Q\d+", str(v)) else f'"{v}"')
-    return out
 
 
 class Run:
@@ -101,6 +77,8 @@ class Run:
         return merged
 
     def qid(self, eid: str) -> str | None:
+        if re.fullmatch(r"Q\d+", eid):
+            return eid
         e = self.entity(eid)
         if eid in self.state.get("ids", {}):
             return self.state["ids"][eid]
@@ -116,18 +94,26 @@ class Run:
         return PIPELINE[next(iter(kinds))]
 
 
-def removals_that_apply(run: Run) -> list[dict]:
-    kept = []
-    for r in run.notes.get("removals", []):
-        line = r.get("line", "")
-        if not REMOVAL.match(line):
-            sys.exit(f"NOT FINISHED: removal is not a V1 '-' line: {line!r}")
-        subject, prop, value = line[1:].split("\t")[:3]
-        if value in live_values(subject, prop):
-            kept.append(r)
-        else:
-            print(f"note: removal no longer applies, left out: {line!r}")
-    return kept
+def is_edit(c: dict) -> bool:
+    """A claim that changes what is on an item: removal, deprecation, switch, term."""
+    return (
+        c.get("action", "add") != "add"
+        or c.get("rank") == "deprecated"
+        or bool(c.get("term"))
+    )
+
+
+def edit_text(c: dict) -> str:
+    action = c.get("action", "add")
+    if c.get("term"):
+        action = f"{action} {c['term']}"
+    elif action == "add":
+        action = "deprecate" if c.get("rank") == "deprecated" else "add"
+    quals = "".join(
+        f" {q['property']}={shown_value(q['value'])}" for q in c.get("qualifiers") or []
+    )
+    prop = c.get("property") or ""
+    return f"{action} {prop} {shown_value(c.get('value'))}{quals}".replace("  ", " ")
 
 
 def evidence_rows(c: dict) -> list[str]:
@@ -161,7 +147,7 @@ def shown_value(v: object) -> str:
     return str(v)
 
 
-def report(run: Run, batches: list[Path], removals: list[dict]) -> str:
+def report(run: Run, batches: list[Path]) -> str:
     ents = run.ingest["source_entities"]
     groups: dict[str, list[str]] = {
         "match": [],
@@ -182,14 +168,12 @@ def report(run: Run, batches: list[Path], removals: list[dict]) -> str:
         ),
         "",
     ]
-    if batches or removals:
+    if batches:
         md += [
             "Batches (QuickStatements 3, V1 commands; upload, then `wikibase-ingest resolve` the report):",
             "",
         ]
         md += [f"- `{b.relative_to(run.dir)}`" for b in batches]
-        if removals:
-            md += [f"- `removals.qs` ({len(removals)} removals, see Repairs)"]
         md += [""]
 
     def head(eid: str) -> str:
@@ -269,14 +253,20 @@ def report(run: Run, batches: list[Path], removals: list[dict]) -> str:
                 )
             ]
         md += [""]
-    repairs = [
+    live = [
         c
         for c in run.ingest["claims"]
-        if c["property"] in ("P227", "P2092")
-        and run.entity(c["subject"]).get("status") == "match"
-        and run.claim_status(c["id"]) not in ("skip", "rejected")
+        if run.claim_status(c["id"]) not in ("skip", "rejected")
     ]
-    if repairs or removals:
+    repairs = [
+        c
+        for c in live
+        if c.get("property") in ("P227", "P2092")
+        and c["subject"] in ents
+        and run.entity(c["subject"]).get("status") == "match"
+    ]
+    edits = [c for c in live if is_edit(c)]
+    if repairs or edits:
         md += ["## Repairs", ""]
         for c in repairs:
             md += [
@@ -285,9 +275,12 @@ def report(run: Run, batches: list[Path], removals: list[dict]) -> str:
                     f"{c.get('route_reason', '')}"
                 )
             ]
-        for r in removals:
+        for c in edits:
             md += [
-                f"- `{r['line'].replace(chr(9), ' ⇥ ')}` (removals.qs) — {r.get('why', '')}"
+                (
+                    f"- {run.qid(c['subject']) or c['subject']}: {edit_text(c)} "
+                    f"({c.get('route', '–')}, {run.claim_status(c['id'])}) — {c.get('route_reason', '')}"
+                )
             ]
         md += [""]
     if run.notes.get("cbdd_corrections"):
@@ -310,6 +303,12 @@ def main() -> None:
     )
     args = ap.parse_args()
     run = Run(args.ingest)
+    if run.notes.get("removals"):
+        sys.exit(
+            "NOT FINISHED: notes.json 'removals' are no longer used. Add each as a claim to the "
+            "ingest file (action remove, or rank deprecated with a P2241 reason; SKILL.md, "
+            "'Repairs and corrections'), remove the key, then run finish.py again"
+        )
 
     pre = wikibase_ingest(
         "preflight",
@@ -326,28 +325,18 @@ def main() -> None:
             "NOT FINISHED: fix the errors above (decide …), then run finish.py again\n"
             + pre.stderr.strip()
         )
-    removals = removals_that_apply(run)
-    known = {r["line"] for r in removals}
-    for m in STALE.finditer(pre.stdout):
-        if m.group(2) not in known:
-            known.add(m.group(2))
-            removals.append(
-                {"line": m.group(2), "why": "stale CbDD ID: no longer in the dump"}
-            )
     if not args.no_next:
         nxt = wikibase_ingest("next", str(args.ingest))
         if nxt.returncode not in (0, 1):
             sys.exit(f"wikibase-ingest next failed:\n{nxt.stderr or nxt.stdout}")
         print(nxt.stdout.strip())
-    run = Run(args.ingest)  # reload: preflight and next changed the state
-    if removals:
-        (run.dir / "removals.qs").write_text(
-            "\n".join(r["line"] for r in removals) + "\n", encoding="utf-8"
-        )
+    run = Run(
+        args.ingest
+    )  # reload: preflight and next changed the ingest file and state
     batches = sorted(
         p for p in (run.dir / "batches").glob("*.qs") if not p.stem.endswith("_pending")
     )
-    (run.dir / "report.md").write_text(report(run, batches, removals), encoding="utf-8")
+    (run.dir / "report.md").write_text(report(run, batches), encoding="utf-8")
     print(run.dir / "report.md")
 
 

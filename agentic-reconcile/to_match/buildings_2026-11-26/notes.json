@@ -1,0 +1,5 @@
+{"cbdd_corrections": [
+  "0c3ad9a4-c11e-43aa-a4bd-eaa77e2d0882 'Regensburg, Gesandtenstraße 3–5' covers two houses that were separate until 1812/1898: Zanthaus, Gesandtenstraße 3 (Q41277013) and Ingolstetterhaus, Gesandtenstraße 5 (Q41277018); the article describes rooms in both. Split the record (one per house) so each can be linked.",
+  "63828e0b-ca15-4011-9956-09c0cda342fd 'Lüneburg, Haus Große Bäckerstraße 31' only holds a translocated ceiling fragment from An den Brodbänken 3, which CbDD records at its original site; the house with the paintings is the separate record 40a188d6 'ehem. Haus Große Bäckerstraße 31' (Q142283742). A container record: no Wikidata item needed."],
+ "notes": ["Q33224102 'Schloß Allstedt' (P31 Burg, coordinates only) duplicates Q2082220 Pfalz/Burg und Schloss Allstedt: merge (Special:MergeItems).",
+  "Schwäbisch Hall, Am Markt 9 (7da8c123): CbDD describes Johann Melchior Seiferheld's palais, built on a plot bought 1728–1732 as a fire site; Q15842487 'Rinderbachburg' is labelled a medieval stone building at the same address. Same building only if the palais incorporates the medieval house: left open."]}

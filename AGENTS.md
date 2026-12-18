@@ -58,13 +58,14 @@ CBDDsync/
 │   ├── SKILL.md                # CbDD workflow and review rules; generic steps live in wikibase-ingest
 │   ├── adapter.toml            # wikibase-ingest adapter manifest: pipelines, hooks, policies, options
 │   ├── policy/<type>.json      # Triage policies (auto-match rules, hidden candidates)
-│   ├── scripts/wikibase-ingest # Launcher: finds the installed wikibase-ingest (no copy shipped)
+│   ├── references/review.md    # CbDD review rules: evidence per check, patterns, decision bar
+│   ├── scripts/wikibase-ingest # Launcher: runs the uv-tool-installed wikibase-ingest (no copy shipped)
 │   ├── scripts/cbdd_ingest.py  # CbDD dump → ingest file; --create reuses src/config.py STATEMENT_CHECKS
 │   ├── scripts/cbdd_hints.py   # Evidence hook: lobid, lifetime vs. works, address, monument parts
 │   ├── scripts/cbdd_preflight.py # Preflight hook: duplicate records in CbDD
 │   ├── scripts/cbdd_context.py # Per-entity evidence dossier from sources/*.json
 │   ├── scripts/cbdd_lab.py     # Corpus-wide passages from the Deckenmalerei-Lab wiki (CirrusSearch)
-│   ├── scripts/finish.py       # wikibase-ingest preflight + next, report.md, removals.qs
+│   ├── scripts/finish.py       # wikibase-ingest preflight + next, report.md
 │   ├── scripts/unmatched_report.py # all reports on still-missing entities → missing/unmatched_entities.md
 │   └── to_match/<type>_<date>/ # One run: ingest.json, state, link_values.txt, texts/, batches/, notes.json, report.md
 └── errors/

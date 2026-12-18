@@ -17,7 +17,7 @@ unclear = "agent review (curator); Como game optional"
 references = "stated in CbDD (Q107174967) + deckenmalerei.eu ID"
 language = "de"
 audit = "off (the default; CbDD sources are short articles, so the per-source minimum would hold back most direct claims)"
-batch_urls = "off (the default; batches are uploaded as files)"
+curator_game = "off (the default; the curator batch holds repairs and CREATE blocks, which a game cannot show)"
 
 [pipelines.people]
 description = "CbDD people (ACTOR_PERSON) from missing/missing_people.csv"

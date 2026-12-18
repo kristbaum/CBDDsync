@@ -247,10 +247,19 @@ Each run gets a folder in `agentic-reconcile/to_match/` with the batches and
 an evidence report.
 
 It is not packaged or copied anywhere: it holds instructions for this
-dataset only and runs from this repository. The generic part runs from a
-[wikibase-ingest](https://gitlab.wikimedia.org/kristbaum/wikibase-ingest)
-checkout next to this repository (`../wikibase-ingest`), or from
-`$WIKIBASE_INGEST`; `agentic-reconcile/scripts/wikibase-ingest` finds it.
+dataset only and runs from this repository. The generic part is
+[wikibase-ingest](https://gitlab.wikimedia.org/kristbaum/wikibase-ingest),
+installed once as a uv tool:
+
+```bash
+uv tool install "git+https://gitlab.wikimedia.org/kristbaum/wikibase-ingest.git#subdirectory=pipeline"
+uv tool upgrade wikibase-ingest   # later, for a newer version
+```
+
+`agentic-reconcile/scripts/wikibase-ingest` runs it (from PATH or
+`uv tool dir --bin`; `$WIKIBASE_INGEST` overrides, e.g. for a development
+checkout). `agentic-reconcile/scripts/wikibase-ingest skill` lists the
+generic docs that ship with it.
 
 ## Development
 

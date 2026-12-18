@@ -2,30 +2,44 @@
 # Runs `wikibase-ingest` (https://gitlab.wikimedia.org/kristbaum/wikibase-ingest),
 # which does every generic step (candidates, verify, triage, preflight,
 # decide, next, resolve, como, report). This skill is an adapter
-# (agentic-reconcile/adapter.toml) and ships no copy of it:
+# (agentic-reconcile/adapter.toml) and ships no copy of it. Install it once
+# as a uv tool:
 #
-#   agentic-reconcile/scripts/wikibase-ingest --help
+#   uv tool install "git+https://gitlab.wikimedia.org/kristbaum/wikibase-ingest.git#subdirectory=pipeline"
+#   uv tool upgrade wikibase-ingest      # later, for a newer version
+#
+# then: agentic-reconcile/scripts/wikibase-ingest --help
 #
 # Runs, in order of preference:
-#   1. $WIKIBASE_INGEST, a wikibase-ingest executable;
-#   2. the wikibase-ingest checkout next to the CBDDsync repository
-#      (../wikibase-ingest), with its own launcher.
+#   1. $WIKIBASE_INGEST, a wikibase-ingest executable (e.g. a development checkout);
+#   2. wikibase-ingest on PATH;
+#   3. wikibase-ingest in uv's tool bin directory (`uv tool dir --bin`), for
+#      when that is not on PATH.
 set -e
-here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+# mwparserfromhell has no wheels for new Pythons (3.14+); build its pure-Python
+# variant instead of needing a C compiler. Ignored where a wheel exists.
+export WITH_EXTENSION="${WITH_EXTENSION:-0}"
 
 if [ -n "$WIKIBASE_INGEST" ]; then
     exec "$WIKIBASE_INGEST" "$@"
 fi
 
-launcher="$here/../../../wikibase-ingest/skill/scripts/wikibase-ingest"
-if [ -x "$launcher" ]; then
-    exec "$launcher" "$@"
+if command -v wikibase-ingest >/dev/null 2>&1; then
+    exec wikibase-ingest "$@"
+fi
+
+if command -v uv >/dev/null 2>&1; then
+    bin=$(uv tool dir --bin 2>/dev/null || true)
+    if [ -n "$bin" ] && [ -x "$bin/wikibase-ingest" ]; then
+        exec "$bin/wikibase-ingest" "$@"
+    fi
 fi
 
 cat >&2 <<'MSG'
-wikibase-ingest not found. Clone
-https://gitlab.wikimedia.org/kristbaum/wikibase-ingest next to the CBDDsync
-repository (../wikibase-ingest), or set WIKIBASE_INGEST to a wikibase-ingest
-executable.
+wikibase-ingest not found. Install it with uv:
+
+  uv tool install "git+https://gitlab.wikimedia.org/kristbaum/wikibase-ingest.git#subdirectory=pipeline"
+
+or set WIKIBASE_INGEST to a wikibase-ingest executable.
 MSG
 exit 2
