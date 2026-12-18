@@ -11,6 +11,7 @@ from src.statement_check import (
     compute_missing,
     coordinate_distance_m,
     coordinate_is_close,
+    drop_shared_values,
     extract_qid,
     format_qs_value,
     load_cbdd_ids,
@@ -811,3 +812,107 @@ class TestRunWithTerms:
             "Q1\tP186\tQ12321255\tP518\tQ861259" + ref,
         ]
         assert stats is not None and stats["missing"] == 2
+
+
+class TestNewStatementKinds:
+    def test_inscription_is_undetermined_language_text(self):
+        assert format_qs_value("P1684", 'SOLI "DEO"') == "und:\"SOLI 'DEO'\""
+
+    def test_gnd_is_quoted(self):
+        assert format_qs_value("P227", "118504118") == '"118504118"'
+
+    def test_inscription_comparison_ignores_whitespace_and_quote_style(self):
+        missing = compute_missing(
+            {"Q1": {"P1684": {'SOLI "DEO"', "NEU"}}},
+            {"Q1": {"P1684": {"SOLI  'DEO'"}}},
+        )
+        assert missing == {"Q1": {"P1684": ["NEU"]}}
+
+    def test_alias_already_a_label_or_alias_is_not_added(self):
+        potential = {"Q1": {"Ade": {"residenz", "Schloss", "Neues Schloss", "X"}}}
+        existing = {
+            "Q1": {"Ade": {"Residenz"}, "Lde": {"Schloss"}, "Lmul": {"Neues Schloss"}}
+        }
+        assert compute_missing(potential, existing) == {"Q1": {"Ade": ["X"]}}
+
+    def test_alias_equal_to_the_label_proposed_now_is_not_added(self):
+        potential = {"Q1": {"Lde": {"Hans Muster"}, "Ade": {"Hans Muster", "H. M."}}}
+        missing = compute_missing(potential, {})
+        assert missing["Q1"]["Ade"] == ["H. M."]
+
+    def test_shared_identifier_values_are_dropped(self):
+        potential = {
+            "Q1": {"P2092": {"32051260", "1"}, "P571": {"1700"}},
+            "Q2": {"P2092": {"32051260"}, "P571": {"1700"}},
+        }
+        assert drop_shared_values(potential, ["P2092"]) == {
+            "Q1": {"P2092": {"1"}, "P571": {"1700"}},
+            "Q2": {"P571": {"1700"}},
+        }
+
+    def test_unique_values_option_applies_while_building(self, tmp_path):
+        path = write_csv(
+            tmp_path / "existing.csv",
+            ["wikidata_qid", "gnd"],
+            [["Q1", "4-1"], ["Q2", "4-1"], ["Q3", "4-2"]],
+        )
+        check = {"column_to_pid": {"gnd": "P227"}, "unique_values": ["P227"]}
+        assert build_potential_statements(path, check) == {
+            "Q1": {},
+            "Q2": {},
+            "Q3": {"P227": {"4-2"}},
+        }
+
+    def test_column_separator_keeps_semicolons_inside_values(self, tmp_path):
+        path = write_csv(
+            tmp_path / "existing.csv",
+            ["wikidata_qid", "inscription"],
+            [["Q1", "A; B || C"]],
+        )
+        check = {
+            "column_to_pid": {"inscription": "P1684"},
+            "separators": {"inscription": " || "},
+        }
+        assert build_potential_statements(path, check) == {
+            "Q1": {"P1684": {"A; B", "C"}}
+        }
+
+
+ROLE_CHECK = {
+    "column_to_pid": {"painter": "P170", "designer": "P170", "plasterer": "P170"},
+    "column_qualifiers": {
+        "designer": [("P3831", "Q5322166")],
+        "plasterer": [("P3831", "Q15284879")],
+    },
+}
+
+
+class TestColumnQualifiers:
+    def test_each_column_gets_its_role_painters_none(self, tmp_path):
+        path = write_csv(
+            tmp_path / "existing.csv",
+            ["wikidata_qid", "painter", "designer", "plasterer"],
+            [["Q1", "Q10", "Q10;Q11", "Q11;Q12"]],
+        )
+        assert load_qualifiers(path, ROLE_CHECK) == {
+            "Q1": {
+                "P170": {
+                    "Q11": [("P3831", "Q5322166"), ("P3831", "Q15284879")],
+                    "Q12": [("P3831", "Q15284879")],
+                }
+            }
+        }
+
+    def test_role_qualifier_is_written_with_the_reference(self, tmp_path):
+        out = tmp_path / "out.qs"
+        qualifiers = {"Q1": {"P170": {"Q11": [("P3831", "Q5322166")]}}}
+        write_quickstatements_v1(
+            {"Q1": {"P170": ["Q11"], "Ade": ["Alias"]}},
+            str(out),
+            {"Q1": "id-1"},
+            qualifiers,
+        )
+        assert out.read_text().splitlines() == [
+            'Q1\tAde\t"Alias"',
+            'Q1\tP170\tQ11\tP3831\tQ5322166\tS248\tQ107174967\tS10626\t"id-1"',
+        ]

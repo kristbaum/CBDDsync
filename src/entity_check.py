@@ -28,15 +28,21 @@ from pathlib import Path
 
 from src.config import (
     CATEGORIES,
+    COAT_OF_ARMS_ICONCLASS,
     COLUMNS_EXISTING,
     COLUMNS_MISSING,
     CONDITION_MAP,
+    INSCRIPTION_SEPARATOR,
+    PORTRAIT_ICONCLASS,
     PRODUCTION_MATERIAL_MAP,
     PRODUCTION_METHOD_MAP,
+    RELATION_COLUMNS,
 )
 from src.utils import (
+    aliases,
     extract_bildindex,
     extract_gnd,
+    extract_inscriptions,
     join_list_field,
     map_and_join,
     map_position_to_wd,
@@ -83,6 +89,50 @@ def find_building_for_painting(
                 if building:
                     return building
     return None
+
+
+def related_qids(
+    entity_id: str,
+    relation_types: tuple[str, ...],
+    relations_by_source: dict[str, list[dict]],
+    internal_to_q: dict[str, str],
+) -> list[str]:
+    """
+    QIDs of the entities ``entity_id`` points to (``->``) with one of
+    ``relation_types``, in relation order, without duplicates; related
+    entities that are not on Wikidata are left out.
+    """
+    qids: list[str] = []
+    for r in relations_by_source.get(entity_id, []):
+        if r.get("relDir") != "->" or r.get("sType", "").upper() not in relation_types:
+            continue
+        q = internal_to_q.get(r.get("relTar", ""))
+        if q and q not in qids:
+            qids.append(q)
+    return qids
+
+
+def depicts_reference_persons(iconography: object) -> bool:
+    """
+    True unless the painting's Iconclass codes show a coat of arms without a
+    portrait: then its REFERENCE_PERSONS are the arms' bearers, which the
+    painting does not depict (P180).
+    """
+    codes = [str(c) for c in iconography] if isinstance(iconography, list) else []
+    arms = any(c.startswith(COAT_OF_ARMS_ICONCLASS) for c in codes)
+    portrait = any(c.startswith(PORTRAIT_ICONCLASS) for c in codes)
+    return portrait or not arms
+
+
+def condition_qids(condition: object) -> str:
+    """The mapped Wikidata QIDs of the true CbDD condition flags, ";"-joined."""
+    if not isinstance(condition, dict):
+        return ""
+    return ";".join(
+        CONDITION_MAP[key]
+        for key, value in condition.items()
+        if value is True and CONDITION_MAP.get(key)
+    )
 
 
 def build_internal_to_q() -> dict:
@@ -172,6 +222,49 @@ def write_csv(
                     row.append(qid)
                 elif c == "gnd":
                     row.append(extract_gnd(e.get("normdata")))
+                elif c == "aliases_de":
+                    row.append(
+                        ";".join(
+                            aliases(
+                                e.get("alternativeNames"),
+                                person=stype == "ACTOR_PERSON",
+                            )
+                        )
+                    )
+                elif c in RELATION_COLUMNS.get(stype, {}):
+                    qids = related_qids(
+                        e.get("ID", ""),
+                        RELATION_COLUMNS[stype][c],
+                        relations_by_source or {},
+                        internal_to_q or {},
+                    )
+                    if c == "referencePerson" and not depicts_reference_persons(
+                        e.get("iconography")
+                    ):
+                        qids = []
+                    row.append(";".join(qids))
+                elif c in ("width", "length", "height", "diameter"):
+                    dim = e.get("dimension") or {}
+                    val = dim.get(c)
+                    row.append(val if val is not None else "")
+                elif c == "condition":
+                    row.append(condition_qids(e.get("condition")))
+                elif c in ("location", "partOf"):
+                    # Wikidata QID of the host building (via PART relations)
+                    building = find_building_for_painting(
+                        e.get("ID", ""),
+                        entities_by_id or {},
+                        relations_by_source or {},
+                        relations_by_target or {},
+                    )
+                    qid = (
+                        (internal_to_q or {}).get(building.get("ID", ""))
+                        if building
+                        else ""
+                    )
+                    row.append(qid or "")
+                elif stype == "OBJECT_BUILDING" and c == "bildindex":
+                    row.append(extract_bildindex(e.get("normdata")))
                 elif stype == "OBJECT_PAINTING":
                     if c == "productionMethods_wd":
                         row.append(
@@ -189,36 +282,8 @@ def write_csv(
                         row.append(extract_bildindex(e.get("normdata")))
                     elif c == "position":
                         row.append(map_position_to_wd(e.get("position")))
-                    elif c == "commissioner":
-                        qids = []
-                        rels = (relations_by_source or {}).get(e.get("ID"), [])
-                        for r in rels:
-                            if (
-                                r.get("relDir") == "->"
-                                and r.get("sType", "").upper() == "COMMISSIONERS"
-                            ):
-                                q = (internal_to_q or {}).get(r.get("relTar"))
-                                if q:
-                                    qids.append(q)
-                        row.append(";".join(qids))
-                    elif c == "painter":
-                        qids = []
-                        rels = (relations_by_source or {}).get(e.get("ID"), [])
-                        for r in rels:
-                            if (
-                                r.get("relDir") == "->"
-                                and r.get("sType", "").upper() == "PAINTERS"
-                            ):
-                                q = (internal_to_q or {}).get(r.get("relTar"))
-                                if q:
-                                    qids.append(q)
-                        row.append(";".join(qids))
                     elif c == "iconography":
                         row.append(join_list_field(e.get("iconography")))
-                    elif c in ("width", "length", "height", "diameter"):
-                        dim = e.get("dimension") or {}
-                        val = dim.get(c)
-                        row.append(val if val is not None else "")
                     elif c == "description_en":
                         # Find building for painting and generate English description
                         building = find_building_for_painting(
@@ -245,28 +310,12 @@ def write_csv(
                             row.append(f"Malerei in {building_name}")
                         else:
                             row.append("")
-                    elif c == "location":
-                        # Find building, match against query.csv to get Wikidata QID
-                        building = find_building_for_painting(
-                            e.get("ID", ""),
-                            entities_by_id or {},
-                            relations_by_source or {},
-                            relations_by_target or {},
+                    elif c == "inscription":
+                        row.append(
+                            INSCRIPTION_SEPARATOR.join(
+                                extract_inscriptions(e.get("signature"))
+                            )
                         )
-                        if building:
-                            building_id = building.get("ID")
-                            qid = (internal_to_q or {}).get(building_id)
-                            row.append(qid if qid else "")
-                        else:
-                            row.append("")
-                    elif c == "condition":
-                        # Collect all true condition values and map to Wikidata
-                        condition = e.get("condition") or {}
-                        qids = []
-                        for cond_key, cond_value in condition.items():
-                            if cond_value is True and cond_key in CONDITION_MAP:
-                                qids.append(CONDITION_MAP[cond_key])
-                        row.append(";".join(qids))
                     else:
                         row.append(e.get(c, ""))
 

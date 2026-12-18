@@ -7,10 +7,13 @@ import pytest
 from src.config import COLUMNS_EXISTING, COLUMNS_MISSING
 from src.entity_check import (
     build_internal_to_q,
+    condition_qids,
+    depicts_reference_persons,
     filter_existing,
     filter_missing,
     find_building_for_painting,
     load_query_ids,
+    related_qids,
     write_csv,
 )
 
@@ -305,3 +308,198 @@ class TestWriteCsv:
         assert cell["description_en"] == ""
         assert cell["description_de"] == ""
         assert cell["location"] == ""
+
+
+def rel(source, target, stype):
+    return {"ID": source, "relTar": target, "relDir": "->", "sType": stype}
+
+
+class TestRelatedQids:
+    def test_only_related_entities_on_wikidata_in_order_without_duplicates(self):
+        by_source, _ = index_relations(
+            [
+                rel("P-1", "A-2", "DESIGNERS"),
+                rel("P-1", "A-1", "DESIGNERS"),
+                rel("P-1", "A-3", "DESIGNERS"),  # not on Wikidata
+                rel("P-1", "A-1", "DESIGNERS"),
+                rel("P-1", "A-4", "PAINTERS"),
+            ]
+        )
+        q = {"A-1": "Q1", "A-2": "Q2", "A-4": "Q4"}
+        assert related_qids("P-1", ("DESIGNERS",), by_source, q) == ["Q2", "Q1"]
+
+    def test_several_relation_types_feed_one_column(self):
+        by_source, _ = index_relations(
+            [rel("P-1", "A-1", "SCULPTORS"), rel("P-1", "A-2", "IMAGE_CARVERS")]
+        )
+        q = {"A-1": "Q1", "A-2": "Q2"}
+        assert related_qids("P-1", ("SCULPTORS", "IMAGE_CARVERS"), by_source, q) == [
+            "Q1",
+            "Q2",
+        ]
+
+    def test_reverse_direction_is_ignored(self):
+        r = {"ID": "P-1", "relTar": "A-1", "relDir": "<-", "sType": "DESIGNERS"}
+        by_source, _ = index_relations([r])
+        assert related_qids("P-1", ("DESIGNERS",), by_source, {"A-1": "Q1"}) == []
+
+
+class TestDepictsReferencePersons:
+    def test_portrait_depicts(self):
+        assert depicts_reference_persons(["61BB2", "46A122"])
+
+    def test_coat_of_arms_alone_does_not(self):
+        assert not depicts_reference_persons(["46A122(+1)", "11H"])
+
+    def test_neither_code_counts_as_depicting(self):
+        assert depicts_reference_persons(["11H"])
+        assert depicts_reference_persons(None)
+
+
+class TestConditionQids:
+    def test_true_mapped_flags_only(self):
+        cond = {"restored": True, "destroyed": False, "translocated": True}
+        assert condition_qids(cond) == "Q75505084"
+
+    def test_non_dict_gives_empty(self):
+        assert condition_qids(None) == ""
+
+
+class TestWriteCsvNewColumns:
+    def test_painting_role_columns_inscription_and_aliases(self, tmp_path):
+        out = tmp_path / "paintings.csv"
+        entities = [
+            {
+                "ID": "P-1",
+                "sType": "OBJECT_PAINTING",
+                "appellation": "Deckenbild",
+                "iconography": ["46A122"],
+                "signature": "„SOLI DEO GLORIA“ und „1725“",
+                "alternativeNames": ["Hauptfresko"],
+            }
+        ]
+        by_source, by_target = index_relations(
+            [
+                rel("P-1", "A-1", "TEMPLATE_PROVIDERS"),
+                rel("P-1", "A-2", "DESIGNERS"),
+                rel("P-1", "A-3", "PLASTERERS"),
+                rel("P-1", "A-4", "IMAGE_CARVERS"),
+                rel("P-1", "A-5", "REFERENCE_PERSONS"),
+            ]
+        )
+        q = {f"A-{i}": f"Q{i}" for i in range(1, 6)} | {"P-1": "Q100"}
+        write_csv(
+            "OBJECT_PAINTING",
+            entities,
+            str(out),
+            COLUMNS_EXISTING,
+            relations_by_source=by_source,
+            relations_by_target=by_target,
+            internal_to_q=q,
+            entities_by_id={},
+        )
+        header, row = read_csv(out)
+        cell = dict(zip(header, row, strict=True))
+        assert cell["templateProvider"] == "Q1"
+        assert cell["designer"] == "Q2"
+        assert cell["plasterer"] == "Q3"
+        assert cell["sculptor"] == "Q4"
+        assert cell["referencePerson"] == ""  # coat of arms only
+        assert cell["inscription"] == "SOLI DEO GLORIA"
+        assert cell["aliases_de"] == "Hauptfresko"
+
+    def test_building_people_normdata_and_aliases(self, tmp_path):
+        out = tmp_path / "buildings.csv"
+        entities = [
+            {
+                "ID": "B-1",
+                "sType": "OBJECT_BUILDING",
+                "appellation": "Schloss",
+                "normdata": {"gnd": "4123456-7", "bildindex": "obj20012345"},
+                "alternativeNames": ["Residenz"],
+            }
+        ]
+        by_source, by_target = index_relations(
+            [
+                rel("B-1", "A-1", "COMMISSIONERS"),
+                rel("B-1", "A-2", "ARCHITECTS"),
+                rel("B-1", "A-3", "BUILDERS"),
+                rel("B-1", "A-4", "LANDSCAPE_ARCHITECTS"),
+                rel("B-1", "A-5", "DONORS"),
+                rel("B-1", "A-6", "OWNERS"),
+            ]
+        )
+        q = {f"A-{i}": f"Q{i}" for i in range(1, 7)}
+        write_csv(
+            "OBJECT_BUILDING",
+            entities,
+            str(out),
+            COLUMNS_EXISTING,
+            relations_by_source=by_source,
+            relations_by_target=by_target,
+            internal_to_q=q,
+        )
+        header, row = read_csv(out)
+        cell = dict(zip(header, row, strict=True))
+        assert cell["gnd"] == "4123456-7"
+        assert cell["bildindex"] == "20012345"
+        assert [cell[c] for c in ("commissioner", "architect", "builder")] == [
+            "Q1",
+            "Q2",
+            "Q3",
+        ]
+        assert cell["landscapeArchitect"] == "Q4"
+        assert cell["donor"] == "Q5"
+        assert "Q6" not in row  # owners are not mapped
+        assert cell["aliases_de"] == "Residenz"
+
+    def test_person_aliases_are_in_natural_order(self, tmp_path):
+        out = tmp_path / "people.csv"
+        entities = [
+            {
+                "ID": "A-1",
+                "sType": "ACTOR_PERSON",
+                "appellation": "Asam, Cosmas Damian",
+                "alternativeNames": ["Asam, Kosmas Damian", "Friedrich III., Kurfürst"],
+            }
+        ]
+        write_csv("ACTOR_PERSON", entities, str(out), COLUMNS_EXISTING)
+        header, row = read_csv(out)
+        assert dict(zip(header, row, strict=True))["aliases_de"] == (
+            "Kosmas Damian Asam"
+        )
+
+    def test_room_dimensions_condition_and_building(self, tmp_path):
+        out = tmp_path / "rooms.csv"
+        entities = [
+            {
+                "ID": "R-1",
+                "sType": "OBJECT_ROOM",
+                "appellation": "Festsaal",
+                "dimension": {"length": 17.977, "width": 7.1},
+                "condition": {"destroyed": True},
+            }
+        ]
+        by_source, by_target = index_relations(
+            [part_relation("S-1", "R-1"), part_relation("B-1", "S-1")]
+        )
+        entities_by_id = {
+            "S-1": {"ID": "S-1", "sType": "OBJECT_ROOM_SEQUENCE"},
+            "B-1": {"ID": "B-1", "sType": "OBJECT_BUILDING"},
+        }
+        write_csv(
+            "OBJECT_ROOM",
+            entities,
+            str(out),
+            COLUMNS_EXISTING,
+            relations_by_source=by_source,
+            relations_by_target=by_target,
+            internal_to_q={"B-1": "Q5", "R-1": "Q9"},
+            entities_by_id=entities_by_id,
+        )
+        header, row = read_csv(out)
+        cell = dict(zip(header, row, strict=True))
+        assert cell["length"] == "17.977"
+        assert cell["width"] == "7.1"
+        assert cell["condition"] == "Q56556915"
+        assert cell["partOf"] == "Q5"

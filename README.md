@@ -63,17 +63,22 @@ http://www.wikidata.org/entity/Q113781459,6b7e31d0-c4c3-11e9-8385-59bf93401dce
 
 ### Paintings Statement Query
 
-Result keys match `src.config.WD_QUERY_KEY_TO_PID`: `item`, `itemDescription_en`
+Two queries, results concatenated into `sources/query_painting_statements.json`.
+Result keys match `src.config.WD_QUERY_KEY_TO_PID`: `itemDescription_en`
 (**Den**), `itemDescription_de` (**Dde**), `inception` (**P571**), `iconclass`
-(**P1257**), `method` (**P2079**), `material` (**P186**), `painter` (**P170**),
-`commissioner` (**P88**), `width` (**P2049**), `length` (**P2043**), `height`
-(**P2048**), `diameter` (**P2386**), `location` (**P276**), `condition`
-(**P5816**), `bildindex` (**P2092**). Save as `sources/query_painting_statements.json`.
+(**P1257**), `method` (**P2079**), `material` (**P186**), `painter` (**P170**, any
+role), `commissioner` (**P88**), `width` (**P2049**), `length` (**P2043**),
+`height` (**P2048**), `diameter` (**P2386**), `location` (**P276**), `condition`
+(**P5816**), `bildindex` (**P2092**), `itemLabel_de`/`itemLabel_mul` (**Lde**/**Lmul**),
+`supportMaterial` (P186 with `P518 = Q861259`), and in the second query, one
+UNION branch per property so values do not multiply: `afterWorkBy` (**P1877**),
+`depicts` (**P180**), `inscription` (**P1684**), `itemAltLabel_de` (**Ade**).
 
 ```sparql
 SELECT DISTINCT ?item ?itemDescription_en ?itemDescription_de ?inception
                 ?iconclass ?method ?material ?painter ?commissioner
-                ?width ?length ?height ?diameter ?location ?condition ?bildindex WHERE {
+                ?width ?length ?height ?diameter ?location ?condition ?bildindex
+                ?itemLabel_de ?itemLabel_mul ?supportMaterial WHERE {
   ?item wdt:P10626 ?deckenmalerei_eu_ID.
   OPTIONAL { ?item schema:description ?itemDescription_en. FILTER(LANG(?itemDescription_en) = "en") }
   OPTIONAL { ?item schema:description ?itemDescription_de. FILTER(LANG(?itemDescription_de) = "de") }
@@ -90,24 +95,52 @@ SELECT DISTINCT ?item ?itemDescription_en ?itemDescription_de ?inception
   OPTIONAL { ?item wdt:P276 ?location. }
   OPTIONAL { ?item wdt:P5816 ?condition. }
   OPTIONAL { ?item wdt:P2092 ?bildindex. }
+  OPTIONAL { ?item rdfs:label ?itemLabel_de. FILTER(LANG(?itemLabel_de) = "de") }
+  OPTIONAL { ?item rdfs:label ?itemLabel_mul. FILTER(LANG(?itemLabel_mul) = "mul") }
+  # materials already marked as the painting support (P518 = Q861259)
+  OPTIONAL { ?item p:P186 [ ps:P186 ?supportMaterial; pq:P518 wd:Q861259 ]. }
+}
+```
+
+```sparql
+SELECT DISTINCT ?item ?afterWorkBy ?depicts ?inscription ?itemAltLabel_de WHERE {
+  ?item wdt:P10626 ?deckenmalerei_eu_ID.
+  { ?item wdt:P1877 ?afterWorkBy. }
+  UNION { ?item wdt:P180 ?depicts. }
+  UNION { ?item wdt:P1684 ?inscription. }
+  UNION { ?item skos:altLabel ?itemAltLabel_de. FILTER(LANG(?itemAltLabel_de) = "de") }
 }
 ```
 
 ### People Statement Query
 
-Result keys: `item`, `gender` (mapped to **P21** sex or gender). Save as `sources/query_people_statements.json`.
+Result keys: `gender` (**P21**), `itemLabel_de`/`itemLabel_mul` (**Lde**/**Lmul**),
+`itemAltLabel_de` (**Ade**), `gnd` (**P227**, all ranks). Save as
+`sources/query_people_statements.json`.
 
 ```sparql
-SELECT DISTINCT ?item ?gender WHERE {
+SELECT DISTINCT ?item ?gender ?itemLabel_de ?itemLabel_mul ?itemAltLabel_de ?gnd
+WHERE {
   ?item wdt:P10626 ?deckenmalerei_eu_ID;
     wdt:P31 wd:Q5.
   OPTIONAL { ?item wdt:P21 ?gender. }
+  OPTIONAL { ?item p:P227/ps:P227 ?gnd. }
+  OPTIONAL { ?item skos:altLabel ?itemAltLabel_de. FILTER(LANG(?itemAltLabel_de) = "de") }
+  OPTIONAL { ?item rdfs:label ?itemLabel_de. FILTER(LANG(?itemLabel_de) = "de") }
+  OPTIONAL { ?item rdfs:label ?itemLabel_mul. FILTER(LANG(?itemLabel_mul) = "mul") }
 }
 ```
 
 ### Building Statement Query
 
-Result keys: `item`, `inception` (**P571**), `streetAddress` (**P6375**, all ranks), `postalCode` (**P281**, all ranks), `coordinate` (**P625**, returned as a `POINT(lng lat)` WKT literal — some endpoints write `Point` instead; `normalize_coordinate` in `src/statement_check.py` accepts both). Save as `sources/query_building_statements.json`.
+Two queries, results concatenated into `sources/query_building_statements.json`.
+Result keys: `inception` (**P571**), `streetAddress` (**P6375**, all ranks),
+`postalCode` (**P281**, all ranks), `coordinate` (**P625**, returned as a
+`POINT(lng lat)` WKT literal — some endpoints write `Point` instead;
+`normalize_coordinate` in `src/statement_check.py` accepts both); in the second
+query `gnd` (**P227**, all ranks), `bildindex` (**P2092**, all ranks),
+`commissioner` (**P88**), `architect` (**P84**, any role), `donor` (**P1028**),
+`itemLabel_de`/`itemLabel_mul`, `itemAltLabel_de`.
 
 ```sparql
 SELECT DISTINCT ?item ?inception ?streetAddress ?postalCode ?coordinate WHERE {
@@ -119,14 +152,39 @@ SELECT DISTINCT ?item ?inception ?streetAddress ?postalCode ?coordinate WHERE {
 }
 ```
 
+```sparql
+SELECT DISTINCT ?item ?gnd ?bildindex ?commissioner ?architect ?donor
+                ?itemLabel_de ?itemLabel_mul ?itemAltLabel_de WHERE {
+  ?item wdt:P10626 ?deckenmalerei_eu_ID.
+  { ?item p:P227/ps:P227 ?gnd. }
+  UNION { ?item p:P2092/ps:P2092 ?bildindex. }
+  UNION { ?item wdt:P88 ?commissioner. }
+  UNION { ?item wdt:P84 ?architect. }
+  UNION { ?item wdt:P1028 ?donor. }
+  UNION { ?item rdfs:label ?itemLabel_de. FILTER(LANG(?itemLabel_de) = "de") }
+  UNION { ?item rdfs:label ?itemLabel_mul. FILTER(LANG(?itemLabel_mul) = "mul") }
+  UNION { ?item skos:altLabel ?itemAltLabel_de. FILTER(LANG(?itemAltLabel_de) = "de") }
+}
+```
+
 ### Room / Room Sequence Statement Query
 
-Result key: `item`, `inception` (**P571**). Run once per type, filtering on the relevant Wikidata class if desired, and save as `sources/query_room_statements.json` and `sources/query_room_sequence_statements.json`.
+Result keys: `inception` (**P571**), `width`/`length`/`height`/`diameter`
+(**P2049**/**P2043**/**P2048**/**P2386**), `condition` (**P5816**), `partOf`
+(**P361**). Saved as both `sources/query_room_statements.json` and
+`sources/query_room_sequence_statements.json`.
 
 ```sparql
-SELECT DISTINCT ?item ?inception WHERE {
+SELECT DISTINCT ?item ?inception ?width ?length ?height ?diameter ?condition
+                ?partOf WHERE {
   ?item wdt:P10626 ?deckenmalerei_eu_ID.
   OPTIONAL { ?item wdt:P571 ?inception. }
+  OPTIONAL { ?item wdt:P2049 ?width. }
+  OPTIONAL { ?item wdt:P2043 ?length. }
+  OPTIONAL { ?item wdt:P2048 ?height. }
+  OPTIONAL { ?item wdt:P2386 ?diameter. }
+  OPTIONAL { ?item wdt:P5816 ?condition. }
+  OPTIONAL { ?item wdt:P361 ?partOf. }
 }
 ```
 

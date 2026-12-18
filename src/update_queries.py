@@ -42,6 +42,7 @@ PREFIX ps: <http://www.wikidata.org/prop/statement/>
 PREFIX pq: <http://www.wikidata.org/prop/qualifier/>
 PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 PREFIX schema: <http://schema.org/>
+PREFIX skos: <http://www.w3.org/2004/02/skos/core#>
 """
 
 ENTITY_QUERY = (
@@ -56,10 +57,13 @@ SELECT ?item ?deckenmalerei_eu_ID WHERE {
 PEOPLE_STATEMENTS_QUERY = (
     PREFIXES
     + """
-SELECT DISTINCT ?item ?gender ?itemLabel_de ?itemLabel_mul WHERE {
+SELECT DISTINCT ?item ?gender ?itemLabel_de ?itemLabel_mul ?itemAltLabel_de ?gnd
+WHERE {
   ?item wdt:P10626 ?deckenmalerei_eu_ID;
     wdt:P31 wd:Q5.
   OPTIONAL { ?item wdt:P21 ?gender. }
+  OPTIONAL { ?item p:P227/ps:P227 ?gnd. }
+  OPTIONAL { ?item skos:altLabel ?itemAltLabel_de. FILTER(LANG(?itemAltLabel_de) = "de") }
   OPTIONAL { ?item rdfs:label ?itemLabel_de. FILTER(LANG(?itemLabel_de) = "de") }
   OPTIONAL { ?item rdfs:label ?itemLabel_mul. FILTER(LANG(?itemLabel_mul) = "mul") }
 }
@@ -78,6 +82,27 @@ SELECT DISTINCT ?item ?inception ?streetAddress ?postalCode ?coordinate WHERE {
   OPTIONAL { ?item p:P6375/ps:P6375 ?streetAddress. }
   OPTIONAL { ?item p:P281/ps:P281 ?postalCode. }
   OPTIONAL { ?item wdt:P625 ?coordinate. }
+}
+"""
+)
+
+# Further building values, one UNION branch per property: a row per value
+# instead of the cross product separate OPTIONALs would give. GND and
+# Bildindex at every rank (only proposed for items without one).
+BUILDING_RELATIONS_QUERY = (
+    PREFIXES
+    + """
+SELECT DISTINCT ?item ?gnd ?bildindex ?commissioner ?architect ?donor
+                ?itemLabel_de ?itemLabel_mul ?itemAltLabel_de WHERE {
+  ?item wdt:P10626 ?deckenmalerei_eu_ID.
+  { ?item p:P227/ps:P227 ?gnd. }
+  UNION { ?item p:P2092/ps:P2092 ?bildindex. }
+  UNION { ?item wdt:P88 ?commissioner. }
+  UNION { ?item wdt:P84 ?architect. }
+  UNION { ?item wdt:P1028 ?donor. }
+  UNION { ?item rdfs:label ?itemLabel_de. FILTER(LANG(?itemLabel_de) = "de") }
+  UNION { ?item rdfs:label ?itemLabel_mul. FILTER(LANG(?itemLabel_mul) = "mul") }
+  UNION { ?item skos:altLabel ?itemAltLabel_de. FILTER(LANG(?itemAltLabel_de) = "de") }
 }
 """
 )
@@ -114,28 +139,62 @@ SELECT DISTINCT ?item ?itemDescription_en ?itemDescription_de ?inception
 """
 )
 
-ROOM_STATEMENTS_QUERY = (
+# Further painting values, as UNION branches (see BUILDING_RELATIONS_QUERY).
+PAINTING_RELATIONS_QUERY = (
     PREFIXES
     + """
-SELECT DISTINCT ?item ?inception WHERE {
+SELECT DISTINCT ?item ?afterWorkBy ?depicts ?inscription ?itemAltLabel_de WHERE {
   ?item wdt:P10626 ?deckenmalerei_eu_ID.
-  OPTIONAL { ?item wdt:P571 ?inception. }
+  { ?item wdt:P1877 ?afterWorkBy. }
+  UNION { ?item wdt:P180 ?depicts. }
+  UNION { ?item wdt:P1684 ?inscription. }
+  UNION { ?item skos:altLabel ?itemAltLabel_de. FILTER(LANG(?itemAltLabel_de) = "de") }
 }
 """
 )
 
-# name -> (output file in sources/, query). "entities" is written as CSV, the
-# statement queries as flattened JSON. Rooms and room sequences share the same
+ROOM_STATEMENTS_QUERY = (
+    PREFIXES
+    + """
+SELECT DISTINCT ?item ?inception ?width ?length ?height ?diameter ?condition
+                ?partOf WHERE {
+  ?item wdt:P10626 ?deckenmalerei_eu_ID.
+  OPTIONAL { ?item wdt:P571 ?inception. }
+  OPTIONAL { ?item wdt:P2049 ?width. }
+  OPTIONAL { ?item wdt:P2043 ?length. }
+  OPTIONAL { ?item wdt:P2048 ?height. }
+  OPTIONAL { ?item wdt:P2386 ?diameter. }
+  OPTIONAL { ?item wdt:P5816 ?condition. }
+  OPTIONAL { ?item wdt:P361 ?partOf. }
+}
+"""
+)
+
+# name -> (output file in sources/, query or tuple of queries). "entities" is
+# written as CSV, the statement queries as flattened JSON; the results of
+# several queries are concatenated (statement_check merges rows per item). Rooms and room sequences share the same
 # query (README.md); they are only distinguished by which entities happen to
 # carry P10626 in each Wikidata class.
 QUERIES = {
     "entities": ("query.csv", ENTITY_QUERY),
     "people": ("query_people_statements.json", PEOPLE_STATEMENTS_QUERY),
-    "buildings": ("query_building_statements.json", BUILDING_STATEMENTS_QUERY),
-    "paintings": ("query_painting_statements.json", PAINTING_STATEMENTS_QUERY),
+    "buildings": (
+        "query_building_statements.json",
+        (BUILDING_STATEMENTS_QUERY, BUILDING_RELATIONS_QUERY),
+    ),
+    "paintings": (
+        "query_painting_statements.json",
+        (PAINTING_STATEMENTS_QUERY, PAINTING_RELATIONS_QUERY),
+    ),
     "rooms": ("query_room_statements.json", ROOM_STATEMENTS_QUERY),
     "room_sequences": ("query_room_sequence_statements.json", ROOM_STATEMENTS_QUERY),
 }
+
+
+def queries_for(name: str) -> list[str]:
+    """The SPARQL queries whose results make up the file of ``name``."""
+    query = QUERIES[name][1]
+    return [query] if isinstance(query, str) else list(query)
 
 
 def fetch(url: str, accept: str, data: bytes | None = None) -> bytes:
@@ -177,16 +236,21 @@ def select_queries(names: list[str]) -> list[str]:
 
 def update_query(name: str) -> str:
     """Run one query and replace its file in sources/. Returns a summary."""
-    filename, query = QUERIES[name]
+    filename = QUERIES[name][0]
     path = SOURCES_DIR / filename
     if filename.endswith(".csv"):
+        (query,) = queries_for(name)
         data = run_sparql_query(query, accept="text/csv")
         rows = max(data.count(b"\n") - 1, 0)
         path.write_bytes(data)
     else:
-        bindings = simplify_bindings(
-            run_sparql_query(query, accept="application/sparql-results+json")
-        )
+        bindings = [
+            row
+            for query in queries_for(name)
+            for row in simplify_bindings(
+                run_sparql_query(query, accept="application/sparql-results+json")
+            )
+        ]
         rows = len(bindings)
         path.write_text(
             json.dumps(bindings, indent=2, ensure_ascii=False), encoding="utf-8"

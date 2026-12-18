@@ -26,6 +26,7 @@ from src.config import (
     CBDD_ID_PID,
     CBDD_SOURCE_QID,
     COORDINATE_TOLERANCE_M,
+    INSCRIPTION_LANGUAGE,
     STATEMENT_CHECKS,
 )
 from src.live_terms import Lookup, drop_existing_terms, fetch_terms
@@ -37,7 +38,9 @@ from src.utils import with_derived_columns
 DESCRIPTION_PIDS = {"Den", "Dde"}
 # Labels; "Lmul" is only read from Wikidata (a mul label blocks every language)
 LABEL_PIDS = {"Lde", "Len", "Lmul"}
-TERM_PIDS = DESCRIPTION_PIDS | LABEL_PIDS
+# Aliases are added, never replaced: no live check needed
+ALIAS_PIDS = {"Ade"}
+TERM_PIDS = DESCRIPTION_PIDS | LABEL_PIDS | ALIAS_PIDS
 # "<pid>#qualified": values whose statement already has the value_qualifiers
 QUALIFIED_SUFFIX = "#qualified"
 DATE_PIDS = {"P571"}
@@ -46,10 +49,13 @@ DIMENSION_PIDS = {"P2049", "P2043", "P2048", "P2386"}  # width/length/height/dia
 DIMENSION_UNIT = "U11573"
 COORDINATE_PIDS = {"P625"}
 EARTH_RADIUS_M = 6_371_000
-# Quoted plain strings: Bildindex, Iconclass, postal code
-STRING_PIDS = {"P2092", "P1256", "P1257", "P281"}
+# Quoted plain strings: Bildindex, Iconclass, postal code, GND
+STRING_PIDS = {"P2092", "P1256", "P1257", "P281", "P227"}
 # Monolingual text properties and the language their CbDD values are in
-MONOLINGUAL_PIDS = {"P6375": "de"}  # street address
+MONOLINGUAL_PIDS = {
+    "P6375": "de",  # street address
+    "P1684": INSCRIPTION_LANGUAGE,  # inscription
+}
 
 # {qid: {pid: {value: [(qualifier pid, raw qualifier value), ...]}}}
 Qualifiers = dict[str, dict[str, dict[str, list[tuple[str, str]]]]]
@@ -168,6 +174,12 @@ def coordinate_is_close(val: str, existing_values: set[str]) -> bool:
 
 def normalize_for_comparison(pid: str, val: str) -> str:
     """Normalize a value for comparison between potential and existing."""
+    # Texts may begin or end with a quotation mark of their own
+    if pid in ALIAS_PIDS or pid in LABEL_PIDS:
+        return " ".join(val.split()).casefold()
+    if pid == "P1684":
+        # qs_string writes " as '; compare the text as it would be written
+        return " ".join(val.replace('"', "'").split())
     # Strip quotes
     val = val.strip('"')
     if pid in COORDINATE_PIDS:
@@ -229,6 +241,11 @@ def unify_wikidata_results(
     return unified
 
 
+def split_cell(raw: str, separator: str = ";") -> list[str]:
+    """The values of a multi-valued CSV cell."""
+    return [v.strip() for v in raw.split(separator) if v.strip()]
+
+
 def build_potential_statements(csv_path: str, check: dict) -> dict[str, dict[str, set]]:
     """
     Read an existing_*.csv and build the statements it implies, per QID.
@@ -240,6 +257,7 @@ def build_potential_statements(csv_path: str, check: dict) -> dict[str, dict[str
     column_to_pid: dict[str, str] = check["column_to_pid"]
     value_maps: dict[str, dict[str, str]] = check.get("value_maps", {})
     coordinate: dict[str, str] | None = check.get("coordinate")
+    separators: dict[str, str] = check.get("separators", {})
 
     potential: dict[str, dict[str, set]] = {}
 
@@ -258,8 +276,7 @@ def build_potential_statements(csv_path: str, check: dict) -> dict[str, dict[str
                 if not raw:
                     continue
 
-                # Split multi-valued cells (semicolon-separated)
-                values = [v.strip() for v in raw.split(";") if v.strip()]
+                values = split_cell(raw, separators.get(col, ";"))
                 value_map = value_maps.get(pid)
 
                 for val in values:
@@ -277,7 +294,32 @@ def build_potential_statements(csv_path: str, check: dict) -> dict[str, dict[str
                         f"{lat}/{lng}"
                     )
 
-    return potential
+    unique = set(check.get("unique_values", ()))
+    return drop_shared_values(potential, unique) if unique else potential
+
+
+def drop_shared_values(
+    potential: dict[str, dict[str, set]], pids: Iterable[str]
+) -> dict[str, dict[str, set]]:
+    """
+    Remove identifier values that the CbDD gives for more than one item: an
+    identifier names one entity, so two records with the same number are a
+    CbDD error (or one sits on the wrong item), not two statements to add.
+    """
+    pids = set(pids)
+    owners: dict[tuple[str, str], int] = {}
+    for props in potential.values():
+        for pid in pids & props.keys():
+            for val in props[pid]:
+                owners[(pid, val)] = owners.get((pid, val), 0) + 1
+    result: dict[str, dict[str, set]] = {}
+    for qid, props in potential.items():
+        result[qid] = {}
+        for pid, vals in props.items():
+            kept = {v for v in vals if pid not in pids or owners[(pid, v)] == 1}
+            if kept:
+                result[qid][pid] = kept
+    return result
 
 
 def load_qualifiers(csv_path: str, check: dict) -> Qualifiers:
@@ -289,10 +331,14 @@ def load_qualifiers(csv_path: str, check: dict) -> Qualifiers:
     qualifier columns (when non-empty) are attached to that value.
     """
     config: dict[str, dict[str, str]] = check.get("qualifiers", {})
-    if not config:
+    column_config: dict[str, list[tuple[str, str]]] = check.get("column_qualifiers", {})
+    if not config and not column_config:
         return {}
     column_to_pid: dict[str, str] = check["column_to_pid"]
-    pid_to_column = {pid: col for col, pid in column_to_pid.items()}
+    separators: dict[str, str] = check.get("separators", {})
+
+    def cell(row: dict, col: str) -> list[str]:
+        return split_cell(row.get(col, "") or "", separators.get(col, ";"))
 
     qualifiers: Qualifiers = {}
     with open(csv_path, newline="", encoding="utf-8") as f:
@@ -301,8 +347,6 @@ def load_qualifiers(csv_path: str, check: dict) -> Qualifiers:
             if not qid:
                 continue
             for pid, qualifier_columns in config.items():
-                raw = row.get(pid_to_column.get(pid, ""), "") or ""
-                values = [v.strip() for v in raw.split(";") if v.strip()]
                 pairs = [
                     (q_pid, q_val)
                     for q_pid, q_col in qualifier_columns.items()
@@ -310,10 +354,30 @@ def load_qualifiers(csv_path: str, check: dict) -> Qualifiers:
                 ]
                 if not pairs:
                     continue
-                for val in values:
-                    qualifiers.setdefault(qid, {}).setdefault(pid, {}).setdefault(
-                        val, pairs
+                for col in (c for c, p in column_to_pid.items() if p == pid):
+                    for val in cell(row, col):
+                        qualifiers.setdefault(qid, {}).setdefault(pid, {}).setdefault(
+                            val, list(pairs)
+                        )
+            for col, pairs in column_config.items():
+                pid = column_to_pid[col]
+                # values an unqualified column of the same pid gives (the
+                # painter among the designers) keep their plain statement
+                plain = {
+                    v
+                    for c, p in column_to_pid.items()
+                    if p == pid and c not in column_config
+                    for v in cell(row, c)
+                }
+                for val in cell(row, col):
+                    if val in plain:
+                        continue
+                    current = (
+                        qualifiers.setdefault(qid, {})
+                        .setdefault(pid, {})
+                        .setdefault(val, [])
                     )
+                    current += [p for p in pairs if p not in current]
     return qualifiers
 
 
@@ -443,6 +507,16 @@ def compute_missing(
                 existing_values or existing.get(qid, {}).get("Lmul") or len(values) != 1
             ):
                 continue
+            # An alias is not added where the text is already a label or an
+            # alias in that language or "mul"
+            if pid in ALIAS_PIDS:
+                lang = pid[1:]
+                existing_values = (
+                    existing_values
+                    | existing.get(qid, {}).get("L" + lang, set())
+                    | existing.get(qid, {}).get("Lmul", set())
+                    | props.get("L" + lang, set())  # the label proposed now
+                )
             # Normalize existing values for comparison
             existing_normalized = {
                 normalize_for_comparison(pid, v) for v in existing_values
@@ -558,6 +632,7 @@ def write_quickstatements_v1(
             for pid in sorted(missing[qid]):
                 for val in missing[qid][pid]:
                     if pid in TERM_PIDS:
+                        # labels, descriptions and aliases take no reference
                         yield qs_line(qid, pid, qs_string(val))
                     else:
                         yield qs_line(

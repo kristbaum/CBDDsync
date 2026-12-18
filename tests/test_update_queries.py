@@ -4,7 +4,12 @@ import json
 
 import pytest
 
-from src.update_queries import QUERIES, select_queries, simplify_bindings
+from src.update_queries import (
+    QUERIES,
+    queries_for,
+    select_queries,
+    simplify_bindings,
+)
 
 
 class TestSimplifyBindings:
@@ -51,8 +56,18 @@ class TestSelectQueries:
 class TestQueries:
     def test_every_query_declares_its_prefixes(self):
         # QLever has no built-in prefix registry.
-        for _, query in QUERIES.values():
-            assert "PREFIX wdt:" in query
+        for name in QUERIES:
+            for query in queries_for(name):
+                assert "PREFIX wdt:" in query
+
+    def test_query_results_cover_the_configured_keys(self):
+        # every key a statement check reads is a variable of one of its queries
+        from src.config import STATEMENT_CHECKS
+
+        for label, check in STATEMENT_CHECKS.items():
+            text = " ".join(queries_for(label))
+            for key in check["wd_query_key_to_pid"]:
+                assert f"?{key}" in text, (label, key)
 
     def test_statement_files_match_the_statement_checks(self):
         from src.config import STATEMENT_CHECKS

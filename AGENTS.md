@@ -181,6 +181,11 @@ Notable derived/computed columns:
 | `location`              | Wikidata QID of the host building (resolved via PART relations)             |
 | `description_en/de`     | `"painting in {building_name}"` / `"Malerei in {building_name}"`           |
 | `painter` / `commissioner` | Semicolon-separated Wikidata QIDs from relations                         |
+| relation columns        | `src.config.RELATION_COLUMNS`: painting `templateProvider` (TEMPLATE_PROVIDERS, "Vorlagengeber"), `designer`, `plasterer`, `sculptor` (SCULPTORS + IMAGE_CARVERS), `referencePerson` (empty when the Iconclass codes show a coat of arms `46A12*` without a portrait `61B*`); building `commissioner`, `architect`, `builder`, `landscapeArchitect`, `donor` |
+| `inscription`           | Painting `signature` cleaned by `utils.extract_inscriptions` (quoted segments, or the whole field without commentary), joined with ` \|\| ` |
+| `aliases_de`            | `alternativeNames` via `utils.aliases` (people in natural order; IDs, epithets, uncertain names dropped) |
+| `gnd` / `bildindex`     | Building/person `normdata` (GND ID; Bildindex `obj…` digits)                |
+| `partOf`                | Rooms and room sequences: QID of the host building (PART relations)         |
 
 ### `missing/missing_painting_statements.csv`
 
@@ -198,7 +203,7 @@ QuickStatements 3.0 batch, V1 commands: `<QID>\t<PID>\t<value>[\tS248\tQ10717496
 one per statement, same value formats as the CSV but strings (including
 descriptions) always quoted. The reference (stated in CbDD + deckenmalerei.eu
 ID, constants `CBDD_SOURCE_QID` / `CBDD_ID_PID` in `src/config.py`) goes on
-every statement except labels and descriptions. No `+` prefix: QuickStatements
+every statement except labels, descriptions and aliases. No `+` prefix: QuickStatements
 merges into an existing statement with the same value, so batches are safe to
 re-run, and a line for a statement that is there but lacks a qualifier adds it
 (used for P186 supports without `P518 = Q861259`, see `value_qualifiers`).
@@ -209,7 +214,10 @@ are only proposed where the item has none (labels: none in that language and no
 `src/live_terms.py` re-checks every one against the live API before writing:
 query-next is load-balanced over backends that are not always in sync. If that
 check fails, no terms are written. Labels are never overwritten;
-`--overwrite-descriptions` only affects descriptions.
+`--overwrite-descriptions` only affects descriptions. Aliases (`Ade`) are
+added, not replaced, so they skip the live check; one that is already a label
+or alias of the item in German or `mul` (or the label proposed in the same
+batch) is left out.
 
 `src.quickstatements` follows the model of wikibase-ingest's `qs.py`: `qs_line`
 supports `+`/`-` prefixes, ranks (`R+`/`R0`/`R-`) and further reference blocks
@@ -238,6 +246,14 @@ refuses to write a batch with a line QuickStatements would reject.
 | street address                       | P6375                            | Building address, `de:"Street N, PLZ Ort"` (only if the item has none) |
 | postal code                          | P281                             | Building postal code, own statement, not a qualifier |
 | applies to part                      | P518                             | Position (ceiling/wall)     |
+| after a work by                      | P1877                            | Painting → Vorlagengeber (author of the copied print, emblem book or drawing) |
+| object of statement has role         | P3831                            | Role qualifier on P170 (designer Q5322166, plasterer Q15284879, sculptor Q1281618) and P84 (master builder Q1340643, landscape architect Q2815948) |
+| architect                            | P84                              | Building architects, builders, landscape architects |
+| donated by                           | P1028                            | Building donors             |
+| depicts                              | P180                             | Painting → reference person (portraits, not arms-only) |
+| inscription                          | P1684                            | Painting inscription, language `und` |
+| GND ID                               | P227                             | People and buildings (only if the item has none) |
+| part of                              | P361                             | Room / room sequence → building |
 
 ---
 
@@ -245,7 +261,7 @@ refuses to write a batch with a line QuickStatements would reject.
 
 All lookup tables live here. When adding new entity types, production methods, materials, positions, or conditions, update the relevant `*_MAP` dict and the `COLUMNS_MISSING`/`COLUMNS_EXISTING` lists.
 
-Statement comparison is driven by the `STATEMENT_CHECKS` dict — one entry per entity type. Each entry wires up an `existing_*.csv` (input), a `query_<type>_statements.json` (cached Wikidata statements), an output `missing_*_statements.csv`, the `column_to_pid` / `wd_query_key_to_pid` mappings, and optional `value_maps` (e.g. `GENDER_MAP`) and a `coordinate` helper (combine two lat/lng columns into one P625 value). `src/statement_check.py` is a generic engine over this config; to add statements for a type, edit only `STATEMENT_CHECKS` (and add the matching SPARQL query). `PAINTING_COLUMN_TO_PID` and `WD_QUERY_KEY_TO_PID` are reused by the `paintings` entry.
+Statement comparison is driven by the `STATEMENT_CHECKS` dict — one entry per entity type. Each entry wires up an `existing_*.csv` (input), a `query_<type>_statements.json` (cached Wikidata statements), an output `missing_*_statements.csv`, the `column_to_pid` / `wd_query_key_to_pid` mappings, and optional `value_maps` (e.g. `GENDER_MAP`), a `coordinate` helper (combine two lat/lng columns into one P625 value), `only_if_absent`, `column_qualifiers` (fixed qualifiers per column, so several columns can share a property with different P3831 roles; a value also in an unqualified column of that property gets none), `separators` (per-column multi-value separator), `unique_values` (drop an identifier the CbDD gives for more than one item) and `value_qualifiers`; the comment above `STATEMENT_CHECKS` documents each. Relation-derived columns are declared in `RELATION_COLUMNS`. `src/statement_check.py` is a generic engine over this config; to add statements for a type, edit only `STATEMENT_CHECKS` (and add the matching SPARQL query; a `QUERIES` entry may be a tuple of queries whose results are concatenated, used for UNION queries that keep multi-valued properties from multiplying rows). `PAINTING_COLUMN_TO_PID` and `WD_QUERY_KEY_TO_PID` are reused by the `paintings` entry.
 
 ---
 
@@ -254,3 +270,7 @@ Statement comparison is driven by the `STATEMENT_CHECKS` dict — one entry per 
 - `errors/duplicates.md` lists deckenmalerei.eu entities that map to the same building (data quality issue in the source database, not a code bug).
 - `POSITION_MAP` maps `equipment` to the wall-painting QID as a temporary approximation.
 - `CONDITION_MAP` has empty strings for `translocated` and `paintedOver` — no Wikidata Q IDs assigned yet.
+- Deliberately not mapped (see the comment at `RELATION_COLUMNS`): painting
+  `ARTISTS` (mixed, partly template cases), building `CONSTRUCTION_MANAGERS`,
+  `OWNERS`/`RESIDENTS` (no dates in the CbDD), painting `position` as P31,
+  `orientation`, preferred rank for `primaryIconography`.

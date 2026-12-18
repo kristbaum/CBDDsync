@@ -186,3 +186,81 @@ class TestTermText:
     def test_long_text_is_cut_to_250(self):
         assert len(term_text("x" * 300)) == 250
         assert term_text(" a\n b ") == "a b"
+
+
+class TestExtractInscriptions:
+    def test_plain_inscription_is_taken_whole(self):
+        from src.utils import extract_inscriptions
+
+        assert extract_inscriptions("HOSPITI NON HOSTI") == ["HOSPITI NON HOSTI"]
+
+    def test_quoted_segments_are_the_inscriptions(self):
+        from src.utils import extract_inscriptions
+
+        text = 'Unten: „I.Gabriel Roth Inv. & pinx. 1725“ und "ANNO 1730"'
+        assert extract_inscriptions(text) == [
+            "I.Gabriel Roth Inv. & pinx. 1725",
+            "ANNO 1730",
+        ]
+
+    def test_commentary_without_quotes_is_skipped(self):
+        from src.utils import extract_inscriptions
+
+        assert extract_inscriptions("Unten links: Janu. Zick inv. 1785") == []
+
+    def test_trailing_translation_is_dropped_but_editorial_brackets_kept(self):
+        from src.utils import extract_inscriptions
+
+        assert extract_inscriptions(
+            "ETIAM POST FATA SUPERSTES (Auch nach dem Tod weiterlebend)"
+        ) == ["ETIAM POST FATA SUPERSTES"]
+        assert extract_inscriptions("HOC CERTAMINE GAVDEN(T)") == [
+            "HOC CERTAMINE GAVDEN(T)"
+        ]
+
+    def test_capital_mottos_joined_by_und_are_split(self):
+        from src.utils import extract_inscriptions
+
+        assert extract_inscriptions("SERO SAPIES und NEC PLVRIBVS IMPAR") == [
+            "SERO SAPIES",
+            "NEC PLVRIBVS IMPAR",
+        ]
+
+    def test_line_breaks_collapse_and_short_texts_are_dropped(self):
+        from src.utils import extract_inscriptions
+
+        assert extract_inscriptions("SOLI\nDEO") == ["SOLI DEO"]
+        assert extract_inscriptions("1701") == []
+        assert extract_inscriptions("„A“, „C“ oder „E“") == []
+        assert extract_inscriptions(None) == []
+
+
+class TestAliases:
+    def test_person_names_in_natural_order_unsafe_ones_dropped(self):
+        from src.utils import aliases
+
+        names = ["Rugendas, Georg P.", "Friedrich III., Brandenburg, Kurfürst"]
+        assert aliases(names, person=True) == ["Georg P. Rugendas"]
+
+    def test_person_epithets_are_not_taken_for_given_names(self):
+        from src.utils import aliases
+
+        names = [
+            "Günther, mit dem fetten Maule",
+            "Rupertus, Campidonensis",
+            "genannt Gampert",
+            "121193136",
+            "f5155821-909f-4a2e-94bf-c7aa6f9259ad",
+        ]
+        assert aliases(names, person=True) == []
+
+    def test_other_names_are_kept_without_semicolons(self):
+        from src.utils import aliases
+
+        assert aliases(["Schloss A; B", "Schloss A; B"]) == ["Schloss A, B"]
+
+    def test_notes_are_stripped_and_uncertain_names_dropped(self):
+        from src.utils import aliases
+
+        assert aliases(["Kloster M. (seit 1831)", "Phryne (?)"]) == ["Kloster M."]
+        assert aliases(None) == []

@@ -229,3 +229,97 @@ def term_text(text: Any) -> str:
     """A label/description Wikidata accepts: one line, at most 250 characters."""
     text = re.sub(r"\s+", " ", str(text or "")).strip()
     return text if len(text) <= MAX_TERM else text[: MAX_TERM - 1] + "…"
+
+
+# Quotation marks CbDD puts around the literal text of an inscription
+_QUOTED = re.compile(
+    r"„([^“”\"]+)[“”\"]|“([^”]+)”|\"([^\"]+)\"|‚([^‘’']+)[‘’']|›([^‹]+)‹|»([^«]+)«"
+)
+# Words of a German commentary around an inscription ("Unten links: …",
+# "… und …", "datiert rechts unten am Stein"): such a field is not the text
+# itself, so it is skipped unless the inscription is quoted.
+_COMMENTARY = re.compile(
+    r"\b(links|rechts|unten|oben|mitte|darunter|darüber|signiert|signatur"
+    r"|datiert|bezeichnet|bez|beschriftet|inschrift|ligiert|vermutlich|lesbar"
+    r"|übersetzung|und|oder|sowie|am|auf|im)\b"
+)
+# A translation or note after the text: " (Die Früchte …)", " (ligiert)".
+# Editorial brackets inside a word ("GAVDEN(T)") are kept.
+_TRAILING_NOTE = re.compile(r"\s+\([^()]*[a-zäöüß][^()]*\)$")
+MAX_INSCRIPTION = 400
+_TRAILING_PARENTHESIS = re.compile(r"\s+\([^()]*\)$")
+# After the comma of a person name: an epithet rather than given names
+# (lowercase start, Latin origin adjective "Campidonensis")
+_IDENTIFIER = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[\dX-]+")
+_EPITHET = re.compile(r"^\s*[a-zäöü]|\w+ensis\b")
+
+
+def extract_inscriptions(signature: Any) -> list[str]:
+    """
+    The literal inscriptions in a CbDD ``signature`` field (for P1684).
+
+    The field holds inscriptions, mottos and signatures, sometimes with a
+    commentary. Quoted segments („…“, "…", ‚…‘, ›…‹, »…«) are taken as the
+    inscriptions. An unquoted field is taken whole, minus a trailing
+    parenthesis with lowercase text (a translation, a note such as
+    "(ligiert)"), unless it contains commentary words; capital-letter mottos
+    CbDD joins with " und " are split. Whitespace (also line breaks) is collapsed;
+    texts without two letters or longer than MAX_INSCRIPTION are dropped.
+    """
+    text = re.sub(r"\s+", " ", str(signature or "")).strip()
+    if not text:
+        return []
+    quoted = [next(g for g in m.groups() if g) for m in _QUOTED.finditer(text)]
+    if quoted:
+        candidates = quoted
+    else:
+        text = _TRAILING_NOTE.sub("", text)
+        words = {m.group(1) for m in _COMMENTARY.finditer(text)}
+        parts = text.split(" und ")
+        if not words:
+            candidates = [text]
+        elif words == {"und"} and not any(c.islower() for c in "".join(parts)):
+            # two capital-letter mottos joined by CbDD: "SERO SAPIES und …"
+            candidates = parts
+        else:
+            candidates = []
+    result = []
+    for c in candidates:
+        c = c.strip(" ,;")
+        if (
+            sum(ch.isalpha() for ch in c) >= 2
+            and len(c) <= MAX_INSCRIPTION
+            and c not in result
+        ):
+            result.append(c)
+    return result
+
+
+def aliases(alternative_names: Any, person: bool = False) -> list[str]:
+    """
+    German aliases from a CbDD ``alternativeNames`` list.
+
+    Person names are put in natural order ("Given Surname") like the labels;
+    names that cannot be converted safely (titles, territories) are left out.
+    Other names are taken as they are, minus a trailing parenthesis
+    ("(seit 1831)"); names with "?" are left out. ";" is replaced, as it
+    separates values in the CSV.
+    """
+    if not isinstance(alternative_names, list):
+        return []
+    result = []
+    for name in alternative_names:
+        if "?" in str(name):
+            continue  # an uncertain name or title is no alias
+        name = _TRAILING_PARENTHESIS.sub("", str(name))  # "(seit 1831)"
+        if _IDENTIFIER.fullmatch(str(name).strip()):
+            continue  # a GND number or UUID entered as a name
+        if person and (
+            _EPITHET.search(name.partition(",")[2]) or not name[:1].isupper()
+        ):
+            continue  # "Günther, mit dem fetten Maule": no given name to move
+        alias = natural_name(name) if person else term_text(name)
+        alias = alias.replace(";", ",")
+        if alias and alias not in result:
+            result.append(alias)
+    return result
